@@ -376,7 +376,7 @@ get_type_name :: proc(
 	allocator := context.allocator,
 ) -> string {
 	if ti == nil do return ""
-	if named, ok := ti.variant.(runtime.Type_Info_Named); ok && named.pkg != "" do return fmt.aprintf("%s.%v", named.pkg, ti.id, allocator = allocator)
+	if named, ok := ti.variant.(^runtime.Type_Info_Named); ok && named.pkg != "" do return fmt.aprintf("%s.%v", named.pkg, ti.id, allocator = allocator)
 	return fmt.aprintf("%v", ti.id, allocator = allocator)
 }
 
@@ -384,32 +384,32 @@ type_is_wire_safe :: proc(ti: ^runtime.Type_Info) -> bool {
 	if ti == nil do return true
 
 	#partial switch v in runtime.type_info_base(ti).variant {
-	case runtime.Type_Info_Procedure,
-	     runtime.Type_Info_Pointer,
-	     runtime.Type_Info_Multi_Pointer,
-	     runtime.Type_Info_Soa_Pointer,
-	     runtime.Type_Info_Map,
-	     runtime.Type_Info_Dynamic_Array,
-	     runtime.Type_Info_Any:
+	case ^runtime.Type_Info_Procedure,
+	     ^runtime.Type_Info_Pointer,
+	     ^runtime.Type_Info_Multi_Pointer,
+	     ^runtime.Type_Info_Soa_Pointer,
+	     ^runtime.Type_Info_Map,
+	     ^runtime.Type_Info_Dynamic_Array,
+	     ^runtime.Type_Info_Any:
 		return false
-	case runtime.Type_Info_String:
+	case ^runtime.Type_Info_String:
 		return !v.is_cstring
-	case runtime.Type_Info_Slice:
+	case ^runtime.Type_Info_Slice:
 		return type_is_wire_safe(v.elem)
-	case runtime.Type_Info_Array:
+	case ^runtime.Type_Info_Array:
 		return type_is_wire_safe(v.elem)
-	case runtime.Type_Info_Enumerated_Array:
+	case ^runtime.Type_Info_Enumerated_Array:
 		return type_is_wire_safe(v.elem)
-	case runtime.Type_Info_Simd_Vector:
+	case ^runtime.Type_Info_Simd_Vector:
 		return type_is_wire_safe(v.elem)
-	case runtime.Type_Info_Fixed_Capacity_Dynamic_Array:
+	case ^runtime.Type_Info_Fixed_Capacity_Dynamic_Array:
 		return type_is_wire_safe(v.elem)
-	case runtime.Type_Info_Union:
+	case ^runtime.Type_Info_Union:
 		for variant in v.variants {
 			if !type_is_wire_safe(variant) do return false
 		}
 		return true
-	case runtime.Type_Info_Struct:
+	case ^runtime.Type_Info_Struct:
 		for i in 0 ..< v.field_count {
 			if !type_is_wire_safe(v.types[i]) do return false
 		}
@@ -442,11 +442,11 @@ check_type_safety :: proc(
 	}
 
 	#partial switch v in base.variant {
-	case runtime.Type_Info_Pointer:
+	case ^runtime.Type_Info_Pointer:
 		return false, build_error(path, "pointer")
-	case runtime.Type_Info_Multi_Pointer:
+	case ^runtime.Type_Info_Multi_Pointer:
 		return false, build_error(path, "multi-pointer")
-	case runtime.Type_Info_Slice:
+	case ^runtime.Type_Info_Slice:
 		if v.elem.id == typeid_of(byte) && allow_byte_slices {
 			if info != nil {
 				info.flags |= {.Has_Var_Fields}
@@ -457,9 +457,9 @@ check_type_safety :: proc(
 			return true, ""
 		}
 		return false, build_error(path, "slice")
-	case runtime.Type_Info_Dynamic_Array:
+	case ^runtime.Type_Info_Dynamic_Array:
 		return false, build_error(path, "dynamic array")
-	case runtime.Type_Info_Map:
+	case ^runtime.Type_Info_Map:
 		if path == "stats.received_from" ||
 		   path == "stats.sent_to" ||
 		   path == "active_stats" ||
@@ -467,7 +467,7 @@ check_type_safety :: proc(
 			return true, ""
 		}
 		return false, build_error(path, "map")
-	case runtime.Type_Info_String:
+	case ^runtime.Type_Info_String:
 		if info != nil {
 			info.flags |= {.Has_Var_Fields}
 		}
@@ -475,11 +475,11 @@ check_type_safety :: proc(
 			append(var_fields, Var_Field_Info{offset = base_offset})
 		}
 		return true, ""
-	case runtime.Type_Info_Any:
+	case ^runtime.Type_Info_Any:
 		return false, build_error(path, "any type")
-	case runtime.Type_Info_Procedure:
+	case ^runtime.Type_Info_Procedure:
 		return true, ""
-	case runtime.Type_Info_Union:
+	case ^runtime.Type_Info_Union:
 		variant_temps := make([]Temp_Variant_Info, len(v.variants))
 		any_has_variable_data := false
 
@@ -538,7 +538,7 @@ check_type_safety :: proc(
 			delete(variant_temps)
 		}
 		return true, ""
-	case runtime.Type_Info_Array:
+	case ^runtime.Type_Info_Array:
 		return check_array_elements(
 			v.elem,
 			v.elem_size,
@@ -550,7 +550,7 @@ check_type_safety :: proc(
 			allow_byte_slices,
 			union_fields,
 		)
-	case runtime.Type_Info_Enumerated_Array:
+	case ^runtime.Type_Info_Enumerated_Array:
 		return check_array_elements(
 			v.elem,
 			v.elem_size,
@@ -562,7 +562,7 @@ check_type_safety :: proc(
 			allow_byte_slices,
 			union_fields,
 		)
-	case runtime.Type_Info_Struct:
+	case ^runtime.Type_Info_Struct:
 		for i in 0 ..< v.field_count {
 			field_path: string
 			if path == "" {

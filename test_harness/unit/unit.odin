@@ -102,6 +102,23 @@ wire_intercept :: proc(h: ^Test_Harness($T)) {
 	h.intercept.kept_names = &h.kept_names
 }
 
+unwire_intercept :: proc(h: ^Test_Harness($T)) {
+	h.intercept.send_capture = nil
+	h.intercept.publish_capture = nil
+	h.intercept.timer_capture = nil
+	h.intercept.pid_registry = nil
+	h.intercept.spawn_capture = nil
+	h.intercept.terminate_capture = nil
+	h.intercept.broadcast_capture = nil
+	h.intercept.rename_capture = nil
+	h.intercept.subscribe_capture = nil
+	h.intercept.topic_subscribe_capture = nil
+	h.intercept.children_pids = nil
+	h.intercept.dead_pids = nil
+	h.intercept.missed_send_names = nil
+	h.intercept.kept_names = nil
+}
+
 install_intercept :: proc(h: ^Test_Harness($T)) {
 	wire_intercept(h)
 	ti.test_intercept = &h.intercept
@@ -117,6 +134,7 @@ uninstall_intercept :: proc() {
 init :: proc(h: ^Test_Harness($T)) {
 	if h.behaviour.init == nil do return
 	wire_intercept(h)
+	defer unwire_intercept(h)
 	ti.test_intercept, ti.det = &h.intercept, &h.det
 	defer ti.test_intercept, ti.det = nil, nil
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -126,6 +144,7 @@ init :: proc(h: ^Test_Harness($T)) {
 send :: proc(h: ^Test_Harness($T), msg: $M, from: actod.PID = EXTERNAL_PID) {
 	if h.behaviour.handle_message == nil do return
 	wire_intercept(h)
+	defer unwire_intercept(h)
 	ti.test_intercept, ti.det = &h.intercept, &h.det
 	defer ti.test_intercept, ti.det = nil, nil
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -135,6 +154,7 @@ send :: proc(h: ^Test_Harness($T), msg: $M, from: actod.PID = EXTERNAL_PID) {
 terminate :: proc(h: ^Test_Harness($T)) {
 	if h.behaviour.terminate == nil do return
 	wire_intercept(h)
+	defer unwire_intercept(h)
 	ti.test_intercept, ti.det = &h.intercept, &h.det
 	defer ti.test_intercept, ti.det = nil, nil
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -206,6 +226,7 @@ simulate_child_terminated :: proc(
 ) {
 	if h.behaviour.on_child_terminated == nil do return
 	wire_intercept(h)
+	defer unwire_intercept(h)
 	ti.test_intercept, ti.det = &h.intercept, &h.det
 	defer ti.test_intercept, ti.det = nil, nil
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -221,6 +242,7 @@ simulate_child_terminated :: proc(
 simulate_child_started :: proc(h: ^Test_Harness($T), child_pid: actod.PID) {
 	if h.behaviour.on_child_started == nil do return
 	wire_intercept(h)
+	defer unwire_intercept(h)
 	ti.test_intercept, ti.det = &h.intercept, &h.det
 	defer ti.test_intercept, ti.det = nil, nil
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -235,6 +257,7 @@ simulate_child_restarted :: proc(
 ) {
 	if h.behaviour.on_child_restarted == nil do return
 	wire_intercept(h)
+	defer unwire_intercept(h)
 	ti.test_intercept, ti.det = &h.intercept, &h.det
 	defer ti.test_intercept, ti.det = nil, nil
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -248,6 +271,7 @@ simulate_max_restarts :: proc(
 ) {
 	if h.behaviour.on_max_restarts_exceeded == nil do return
 	wire_intercept(h)
+	defer unwire_intercept(h)
 	ti.test_intercept, ti.det = &h.intercept, &h.det
 	defer ti.test_intercept, ti.det = nil, nil
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -537,6 +561,7 @@ expect_timer :: proc(
 fire_timer :: proc(h: ^Test_Harness($T), id: u32) {
 	if h.behaviour.handle_message == nil do return
 	wire_intercept(h)
+	defer unwire_intercept(h)
 	ti.test_intercept, ti.det = &h.intercept, &h.det
 	defer ti.test_intercept, ti.det = nil, nil
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()

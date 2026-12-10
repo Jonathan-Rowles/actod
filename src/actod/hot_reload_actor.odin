@@ -15,16 +15,32 @@ import "core:strings"
 import "core:sync"
 
 @(private)
-send_message_any :: proc(to: PID, content: any, loc := #caller_location) -> Send_Error {
+send_message_any :: proc(
+	to: PID,
+	content: any,
+	loc := #caller_location,
+) -> Send_Error {
 	@(static) sentinel: Message_Type_Info
 	info, ok := get_type_info_ptr(content.id, loc)
 	if !ok do info = &sentinel
 	size := type_info_of(content.id).size
-	return send_message_impl(to, content.data, size, content.id, info, .User, loc)
+	return send_message_impl(
+		to,
+		content.data,
+		size,
+		content.id,
+		info,
+		.User,
+		loc,
+	)
 }
 
 @(private)
-send_unreliable_any :: proc(to: PID, content: any, loc := #caller_location) -> Send_Error {
+send_unreliable_any :: proc(
+	to: PID,
+	content: any,
+	loc := #caller_location,
+) -> Send_Error {
 	if is_local_pid(to) do return send_message_any(to, content, loc)
 	@(static) sentinel: Message_Type_Info
 	info, ok := get_type_info_ptr(content.id, loc)
@@ -50,7 +66,10 @@ broadcast_any :: proc(content: any, loc := #caller_location) {
 	list := &NODE.type_subscribers[actor_type]
 	block := load_subscriber_block(list)
 	if block == nil do return
-	n := min(sync.atomic_load_explicit(&list.local_count, .Acquire), block.capacity)
+	n := min(
+		sync.atomic_load_explicit(&list.local_count, .Acquire),
+		block.capacity,
+	)
 
 	for i in 0 ..< n {
 		pid := PID(sync.atomic_load_explicit(&block.pids[i], .Acquire))
@@ -61,14 +80,23 @@ broadcast_any :: proc(content: any, loc := #caller_location) {
 @(private)
 publish_any :: proc(topic: ^Topic, content: any, loc := #caller_location) {
 	if topic == nil {
-		log.errorf("publish(%v) dropped: topic is nil", content.id, location = loc)
+		log.errorf(
+			"publish(%v) dropped: topic is nil",
+			content.id,
+			location = loc,
+		)
 		return
 	}
 	self_pid := get_self_pid()
 	n := sync.atomic_load_explicit(&topic.count, .Acquire)
 
 	for i in 0 ..< n {
-		pid := PID(sync.atomic_load_explicit(cast(^u64)&topic.subscribers[i], .Acquire))
+		pid := PID(
+			sync.atomic_load_explicit(
+				cast(^u64)&topic.subscribers[i],
+				.Acquire,
+			),
+		)
 		if pid != 0 && pid != self_pid do send_message_any(pid, content, loc)
 	}
 }
@@ -97,17 +125,29 @@ spawn_from_raw :: proc(
 	bool,
 ) {
 	if !NODE.started {
-		panic_at(loc, "spawn('%s'): node_init() must be called before spawning any actor", name)
+		panic_at(
+			loc,
+			"spawn('%s'): node_init() must be called before spawning any actor",
+			name,
+		)
 	}
 
 	if behaviour.handle_message == nil {
-		panic_at(loc, "spawn('%s'): Actor_Behaviour.handle_message must not be nil", name)
+		panic_at(
+			loc,
+			"spawn('%s'): Actor_Behaviour.handle_message must not be nil",
+			name,
+		)
 	}
 
 	actor := new(Actor(int), actor_system_allocator)
 
 	if actor.state != .ZERO {
-		panic_at(loc, "spawn('%s'): allocator returned non-zeroed memory for Actor", name)
+		panic_at(
+			loc,
+			"spawn('%s'): allocator returned non-zeroed memory for Actor",
+			name,
+		)
 	}
 
 	if _, arena_ok := actor_arena_acquire(
@@ -167,7 +207,12 @@ spawn_from_raw :: proc(
 
 	actor.opts = opts
 	if opts.children != nil {
-		actor.opts.children = make([dynamic]SPAWN, 0, len(opts.children), actor.allocator)
+		actor.opts.children = make(
+			[dynamic]SPAWN,
+			0,
+			len(opts.children),
+			actor.allocator,
+		)
 		for child in opts.children {
 			append(&actor.opts.children, child)
 		}
@@ -211,7 +256,11 @@ spawn_from_raw :: proc(
 		spawn_fail(actor, 0)
 		return 0, false
 	}
-	system_entries, system_alloc_err := make([]Entry(Message), SYSTEM_MAILBOX_SIZE, actor.allocator)
+	system_entries, system_alloc_err := make(
+		[]Entry(Message),
+		SYSTEM_MAILBOX_SIZE,
+		actor.allocator,
+	)
 	if system_alloc_err != nil {
 		log.errorf(
 			"spawn('%s') failed: could not allocate the system mailbox from the actor arena: %v",
@@ -222,11 +271,26 @@ spawn_from_raw :: proc(
 		spawn_fail(actor, 0)
 		return 0, false
 	}
-	mpsc_init_external(&actor.system_mailbox, system_entries, entries_zeroed = true)
+	mpsc_init_external(
+		&actor.system_mailbox,
+		system_entries,
+		entries_zeroed = true,
+	)
 	mpsc_init_external(&actor.mailbox, mailbox_entries)
-	pool_init(&actor.pool, actor.allocator, actor.opts.page_size, pool_max_pages(DEFAULT_MAIL_BOX_SIZE))
+	pool_init(
+		&actor.pool,
+		actor.allocator,
+		actor.opts.page_size,
+		pool_max_pages(DEFAULT_MAIL_BOX_SIZE),
+	)
 
-	pid, ok := add(&NODE.actor_registry, rawptr(actor), name, behaviour.actor_type, loc)
+	pid, ok := add(
+		&NODE.actor_registry,
+		rawptr(actor),
+		name,
+		behaviour.actor_type,
+		loc,
+	)
 	if !ok {
 		log.errorf(
 			"spawn('%s') failed: actor registry is full (%d live actors). Raise actor_registry_size in make_node_config()",
@@ -295,11 +359,15 @@ spawn_from_raw :: proc(
 			}
 			idx = actor.opts.home_worker
 		} else {
-			idx = sync.atomic_add(&NODE.worker_pool.next_worker, 1) % NODE.worker_pool.worker_count
+			idx =
+				sync.atomic_add(&NODE.worker_pool.next_worker, 1) %
+				NODE.worker_pool.worker_count
 			if current_worker != nil &&
 			   &NODE.worker_pool.workers[idx] == current_worker &&
 			   NODE.worker_pool.worker_count > 1 {
-				idx = sync.atomic_add(&NODE.worker_pool.next_worker, 1) % NODE.worker_pool.worker_count
+				idx =
+					sync.atomic_add(&NODE.worker_pool.next_worker, 1) %
+					NODE.worker_pool.worker_count
 			}
 		}
 		handle.home_worker = &NODE.worker_pool.workers[idx]
@@ -308,9 +376,13 @@ spawn_from_raw :: proc(
 		ready_push(handle.home_worker, handle)
 		sync.atomic_sema_post(&handle.home_worker.wake_sema)
 	} else {
-		actor.thread = threads_act.make_thread_with_stack_size(actor, proc(actor_ptr: rawptr) {
+		actor.thread = threads_act.make_thread_with_stack_size(
+			actor,
+			proc(actor_ptr: rawptr) {
 				actor_loop(cast(^Actor(int))actor_ptr)
-			}, uint(actor.opts.stack_size_dedicated_os_thread))
+			},
+			uint(actor.opts.stack_size_dedicated_os_thread),
+		)
 		if actor.thread == nil {
 			log.errorf(
 				"spawn('%s') failed: could not create a dedicated OS thread with a %d B stack (PID %v)",
@@ -359,7 +431,15 @@ spawn_child_from_raw :: proc(
 			name,
 		)
 	}
-	return spawn_from_raw(name, data_ptr, data_size, behaviour, opts, self_pid, loc)
+	return spawn_from_raw(
+		name,
+		data_ptr,
+		data_size,
+		behaviour,
+		opts,
+		self_pid,
+		loc,
+	)
 }
 
 hot_module_table: map[u32]^hot_reload.Hot_Module
@@ -395,7 +475,11 @@ swap_behaviour :: proc(actor: ^Actor($T), generation: u32) {
 		}
 	}
 
-	log.debugf("hot reload: swapped behaviour for actor %v (generation %d)", actor.pid, generation)
+	log.debugf(
+		"hot reload: swapped behaviour for actor %v (generation %d)",
+		actor.pid,
+		generation,
+	)
 }
 
 send_reload_behaviour :: proc(target: PID, generation: u32) -> Send_Error {
@@ -478,7 +562,7 @@ start_hot_reload_actor :: proc(parent_pid: PID = 0) -> (PID, bool) {
 			terminate = hot_reload_terminate,
 		},
 		make_actor_config(
-			restart_policy = .PERMANENT,
+			restart_policy = .TEMPORARY,
 			use_dedicated_os_thread = true,
 			page_size = mem.Kilobyte * 64,
 		),
@@ -507,14 +591,17 @@ hot_reload_init :: proc(data: ^Hot_Reload_Actor_Data) {
 		if !found {
 			abs_cwd, abs_err := filepath.abs(".", context.temp_allocator)
 			if abs_err != nil {
-				log.warn("hot reload: could not resolve working directory, file watching disabled")
+				log.warn(
+					"hot reload: could not resolve working directory, file watching disabled",
+				)
 				return
 			}
 			watch_path = abs_cwd
 		}
 	}
 
-	if abs_watch, abs_err := filepath.abs(watch_path, context.temp_allocator); abs_err == nil {
+	if abs_watch, abs_err := filepath.abs(watch_path, context.temp_allocator);
+	   abs_err == nil {
 		watch_path = abs_watch
 	}
 	data.watch_path = watch_path
@@ -524,13 +611,23 @@ hot_reload_init :: proc(data: ^Hot_Reload_Actor_Data) {
 	if len(data.collections) > 0 {
 		flags: [dynamic]string
 		for c in data.collections {
-			append(&flags, fmt.aprintf("-collection:%s=%s", c.name, c.abs_path))
-			log.infof("hot reload: collection '%s' -> '%s'", c.name, c.abs_path)
+			append(
+				&flags,
+				fmt.aprintf("-collection:%s=%s", c.name, c.abs_path),
+			)
+			log.infof(
+				"hot reload: collection '%s' -> '%s'",
+				c.name,
+				c.abs_path,
+			)
 		}
 		data.collection_flags = flags[:]
 	}
 
-	watcher_callback :: proc(event: hot_reload.Watch_Event, user_data: rawptr) {
+	watcher_callback :: proc(
+		event: hot_reload.Watch_Event,
+		user_data: rawptr,
+	) {
 		path_buf: [128]u8
 		path_len := min(len(event.actor_name), 128)
 		copy(path_buf[:path_len], transmute([]u8)event.actor_name[:path_len])
@@ -607,7 +704,11 @@ hot_reload_terminate :: proc(data: ^Hot_Reload_Actor_Data) {
 }
 
 @(private)
-hot_reload_handle_message :: proc(data: ^Hot_Reload_Actor_Data, from: PID, msg: any) {
+hot_reload_handle_message :: proc(
+	data: ^Hot_Reload_Actor_Data,
+	from: PID,
+	msg: any,
+) {
 	switch v in msg {
 	case Register_Hot_Actor:
 		handle_register(data, v)
@@ -660,14 +761,21 @@ find_package_dir :: proc(root: string, pkg_name: string) -> string {
 }
 
 @(private)
-handle_register :: proc(data: ^Hot_Reload_Actor_Data, reg: Register_Hot_Actor) {
+handle_register :: proc(
+	data: ^Hot_Reload_Actor_Data,
+	reg: Register_Hot_Actor,
+) {
 	name_buf := reg.actor_name
 	actor_name := strings.clone(string(name_buf[:reg.actor_name_len]))
 
 	if actor_name in data.actor_meta {
 		meta := &data.actor_meta[actor_name]
 		append(&meta.actor_pids, reg.pid)
-		log.infof("hot reload: registered additional PID %v for '%s'", reg.pid, actor_name)
+		log.infof(
+			"hot reload: registered additional PID %v for '%s'",
+			reg.pid,
+			actor_name,
+		)
 		delete(actor_name)
 		return
 	}
@@ -676,9 +784,15 @@ handle_register :: proc(data: ^Hot_Reload_Actor_Data, reg: Register_Hot_Actor) {
 	pkg_name := string(pkg_buf[:reg.package_name_len])
 
 	meta: Actor_Type_Meta
-	meta.state_type_name = copy_fixed_string(reg.state_type_name, reg.state_type_len)
+	meta.state_type_name = copy_fixed_string(
+		reg.state_type_name,
+		reg.state_type_len,
+	)
 	meta.state_size = reg.state_size
-	meta.package_name = copy_fixed_string(reg.package_name, reg.package_name_len)
+	meta.package_name = copy_fixed_string(
+		reg.package_name,
+		reg.package_name_len,
+	)
 
 	for i in 0 ..< reg.field_count {
 		append(
@@ -690,11 +804,17 @@ handle_register :: proc(data: ^Hot_Reload_Actor_Data, reg: Register_Hot_Actor) {
 	for i in 0 ..< reg.state_field_count {
 		append(
 			&meta.state_field_names,
-			copy_fixed_string(reg.state_field_names[i], reg.state_field_lens[i]),
+			copy_fixed_string(
+				reg.state_field_names[i],
+				reg.state_field_lens[i],
+			),
 		)
 		append(
 			&meta.state_field_types,
-			copy_fixed_string(reg.state_field_types[i], reg.state_field_type_lens[i]),
+			copy_fixed_string(
+				reg.state_field_types[i],
+				reg.state_field_type_lens[i],
+			),
 		)
 	}
 
@@ -710,7 +830,11 @@ handle_register :: proc(data: ^Hot_Reload_Actor_Data, reg: Register_Hot_Actor) {
 
 			if pkg_path not_in data.package_actors {
 				if data.watcher != nil {
-					if !hot_reload.add_watch(data.watcher, pkg_path, pkg_path) {
+					if !hot_reload.add_watch(
+						data.watcher,
+						pkg_path,
+						pkg_path,
+					) {
 						log.warnf(
 							"hot reload: failed to add watch for '%s' (max watches exceeded?)",
 							pkg_path,
@@ -723,7 +847,11 @@ handle_register :: proc(data: ^Hot_Reload_Actor_Data, reg: Register_Hot_Actor) {
 			}
 			append(&data.package_actors[pkg_path], strings.clone(actor_name))
 
-			log.infof("hot reload: watching '%s' for actor '%s'", pkg_path, actor_name)
+			log.infof(
+				"hot reload: watching '%s' for actor '%s'",
+				pkg_path,
+				actor_name,
+			)
 
 			col_imports := scan_collection_imports(pkg_path)
 			if len(col_imports) > 0 && len(data.collections) == 0 {
@@ -735,13 +863,20 @@ handle_register :: proc(data: ^Hot_Reload_Actor_Data, reg: Register_Hot_Actor) {
 				)
 			}
 			for import_path in col_imports {
-				resolved := hot_reload.resolve_collection_import(import_path, data.collections)
+				resolved := hot_reload.resolve_collection_import(
+					import_path,
+					data.collections,
+				)
 				if resolved == "" || !os.is_dir(resolved) do continue
 
 				if resolved not_in data.collection_dep_map {
 					data.collection_dep_map[strings.clone(resolved)] = {}
 					if data.watcher != nil {
-						if !hot_reload.add_watch(data.watcher, resolved, resolved) {
+						if !hot_reload.add_watch(
+							data.watcher,
+							resolved,
+							resolved,
+						) {
 							log.warnf(
 								"hot reload: failed to add watch for collection dep '%s'",
 								resolved,
@@ -754,7 +889,10 @@ handle_register :: proc(data: ^Hot_Reload_Actor_Data, reg: Register_Hot_Actor) {
 						actor_name,
 					)
 				}
-				append(&data.collection_dep_map[resolved], strings.clone(pkg_path))
+				append(
+					&data.collection_dep_map[resolved],
+					strings.clone(pkg_path),
+				)
 			}
 		} else {
 			log.warnf(
@@ -788,7 +926,10 @@ regenerate_exports :: proc(
 	exports: [dynamic]hot_reload.Actor_Export
 	defer delete(exports)
 
-	existing_procs := hot_reload.discover_package_procs(pkg_path, context.temp_allocator)
+	existing_procs := hot_reload.discover_package_procs(
+		pkg_path,
+		context.temp_allocator,
+	)
 
 	proc_exists :: proc(name: string, existing: []string) -> bool {
 		for p in existing {
@@ -824,7 +965,13 @@ regenerate_exports :: proc(
 
 			if !proc_exists(proc_name, existing_procs) do continue
 
-			append(&procs, hot_reload.Export_Proc{field_name = field_name, proc_name = proc_name})
+			append(
+				&procs,
+				hot_reload.Export_Proc {
+					field_name = field_name,
+					proc_name = proc_name,
+				},
+			)
 		}
 
 		if len(procs) == 0 {
@@ -836,13 +983,20 @@ regenerate_exports :: proc(
 
 		append(
 			&exports,
-			hot_reload.Actor_Export{state_type_name = meta.state_type_name, procs = procs[:]},
+			hot_reload.Actor_Export {
+				state_type_name = meta.state_type_name,
+				procs = procs[:],
+			},
 		)
 	}
 
 	dir := output_dir if output_dir != "" else pkg_path
 	exports_path := join_path({dir, "hot_exports.odin"})
-	log.debugf("hot reload: writing exports to '%s' (%d actors)", exports_path, len(exports))
+	log.debugf(
+		"hot reload: writing exports to '%s' (%d actors)",
+		exports_path,
+		len(exports),
+	)
 	hot_reload.generate_exports_file(exports_path, pkg_name, exports[:])
 }
 
@@ -892,7 +1046,10 @@ prepare_build_dir :: proc(
 	used_names.allocator = context.temp_allocator
 
 	norm_pkg := clean_path(pkg_path)
-	build_name_by_path[norm_pkg] = strings.clone(pkg_name, context.temp_allocator)
+	build_name_by_path[norm_pkg] = strings.clone(
+		pkg_name,
+		context.temp_allocator,
+	)
 	used_names[strings.clone(pkg_name, context.temp_allocator)] = true
 	used_names["_hot_actod"] = true
 	append(&deps, Build_Dep{real_path = norm_pkg, build_name = pkg_name})
@@ -912,7 +1069,12 @@ prepare_build_dir :: proc(
 			name := strings.clone(base, context.temp_allocator)
 			counter := 2
 			for used_names[name] {
-				name = fmt.aprintf("%s_%d", base, counter, allocator = context.temp_allocator)
+				name = fmt.aprintf(
+					"%s_%d",
+					base,
+					counter,
+					allocator = context.temp_allocator,
+				)
 				counter += 1
 			}
 
@@ -926,7 +1088,12 @@ prepare_build_dir :: proc(
 		dst_dir := join_path({build_root, dep.build_name})
 		os.make_directory(dst_dir)
 
-		if !copy_package_with_rewrites(dep.real_path, dst_dir, dep.build_name, build_name_by_path) {
+		if !copy_package_with_rewrites(
+			dep.real_path,
+			dst_dir,
+			dep.build_name,
+			build_name_by_path,
+		) {
 			return "", false
 		}
 	}
@@ -961,16 +1128,29 @@ copy_package_with_rewrites :: proc(
 		if entry.name == "hot_exports.odin" do continue
 
 		src_path := join_path({src_dir, entry.name})
-		src_data, src_err := os.read_entire_file(src_path, context.temp_allocator)
+		src_data, src_err := os.read_entire_file(
+			src_path,
+			context.temp_allocator,
+		)
 		if src_err != nil {
-			log.errorf("hot reload: failed to read '%s': %v", src_path, src_err)
+			log.errorf(
+				"hot reload: failed to read '%s': %v",
+				src_path,
+				src_err,
+			)
 			return false
 		}
 
-		rewritten := rewrite_imports_in_source(string(src_data), norm_src, build_name, dep_map)
+		rewritten := rewrite_imports_in_source(
+			string(src_data),
+			norm_src,
+			build_name,
+			dep_map,
+		)
 		rewritten = strip_init_procs(rewritten)
 		dst_path := join_path({dst_dir, entry.name})
-		if err := os.write_entire_file(dst_path, transmute([]u8)rewritten); err != nil {
+		if err := os.write_entire_file(dst_path, transmute([]u8)rewritten);
+		   err != nil {
 			log.errorf("hot reload: failed to write '%s': %v", dst_path, err)
 			return false
 		}
@@ -980,7 +1160,10 @@ copy_package_with_rewrites :: proc(
 }
 
 @(private)
-scan_imports :: proc(dir_path: string, keep: proc(path: string) -> bool) -> []string {
+scan_imports :: proc(
+	dir_path: string,
+	keep: proc(path: string) -> bool,
+) -> []string {
 	result: [dynamic]string
 	result.allocator = context.temp_allocator
 
@@ -1099,7 +1282,8 @@ rewrite_import_line :: proc(
 	if is_core_or_base_import(import_path) do return line
 
 	quote_start := strings.index_byte(line, '"')
-	quote_end := strings.index_byte(line[quote_start + 1:], '"') + quote_start + 1
+	quote_end :=
+		strings.index_byte(line[quote_start + 1:], '"') + quote_start + 1
 
 	new_path: string
 	if is_actod_import_path(import_path) {
@@ -1119,7 +1303,14 @@ rewrite_import_line :: proc(
 	if orig_basename != new_basename && !has_explicit_alias(prefix) {
 		trimmed_prefix := strings.trim_right(prefix, " \t")
 		return strings.concatenate(
-			{trimmed_prefix, " ", orig_basename, " \"", new_path, line[quote_end:]},
+			{
+				trimmed_prefix,
+				" ",
+				orig_basename,
+				" \"",
+				new_path,
+				line[quote_end:],
+			},
 			context.temp_allocator,
 		)
 	}
@@ -1142,7 +1333,10 @@ has_explicit_alias :: proc(prefix: string) -> bool {
 
 @(private)
 is_core_or_base_import :: proc(path: string) -> bool {
-	return strings.has_prefix(path, "core:") || strings.has_prefix(path, "base:")
+	return(
+		strings.has_prefix(path, "core:") ||
+		strings.has_prefix(path, "base:") \
+	)
 }
 
 @(private)
@@ -1256,10 +1450,20 @@ handle_file_changed :: proc(data: ^Hot_Reload_Actor_Data, pkg_path: string) {
 }
 
 @(private)
-validate_actors :: proc(data: ^Hot_Reload_Actor_Data, pkg_path: string) -> ([dynamic]string, string, bool) {
+validate_actors :: proc(
+	data: ^Hot_Reload_Actor_Data,
+	pkg_path: string,
+) -> (
+	[dynamic]string,
+	string,
+	bool,
+) {
 	actor_names, pkg_exists := data.package_actors[pkg_path]
 	if !pkg_exists || len(actor_names) == 0 {
-		log.warnf("hot reload: file changed in unregistered package '%s'", pkg_path)
+		log.warnf(
+			"hot reload: file changed in unregistered package '%s'",
+			pkg_path,
+		)
 		return nil, "", false
 	}
 
@@ -1300,7 +1504,10 @@ validate_actors :: proc(data: ^Hot_Reload_Actor_Data, pkg_path: string) -> ([dyn
 		if !validation.ok {
 			is_collection_error := false
 			for err in validation.errors {
-				if strings.contains(err.message, "Unknown library collection") {
+				if strings.contains(
+					err.message,
+					"Unknown library collection",
+				) {
 					is_collection_error = true
 					break
 				}
@@ -1313,7 +1520,10 @@ validate_actors :: proc(data: ^Hot_Reload_Actor_Data, pkg_path: string) -> ([dyn
 				)
 			} else {
 				for err in validation.errors {
-					log.errorf("%s", hot_reload.format_validation_error(err, name))
+					log.errorf(
+						"%s",
+						hot_reload.format_validation_error(err, name),
+					)
 				}
 			}
 			hot_reload.destroy_validation_result(validation)
@@ -1326,10 +1536,20 @@ validate_actors :: proc(data: ^Hot_Reload_Actor_Data, pkg_path: string) -> ([dyn
 }
 
 @(private)
-compile_package :: proc(data: ^Hot_Reload_Actor_Data, pkg_path: string, pkg_name: string) -> (string, bool) {
+compile_package :: proc(
+	data: ^Hot_Reload_Actor_Data,
+	pkg_path: string,
+	pkg_name: string,
+) -> (
+	string,
+	bool,
+) {
 	build_pkg_path, build_ok := prepare_build_dir(pkg_path, pkg_name)
 	if !build_ok {
-		log.errorf("hot reload: failed to prepare build dir for '%s'", pkg_path)
+		log.errorf(
+			"hot reload: failed to prepare build dir for '%s'",
+			pkg_path,
+		)
 		return "", false
 	}
 
@@ -1339,12 +1559,29 @@ compile_package :: proc(data: ^Hot_Reload_Actor_Data, pkg_path: string, pkg_name
 	gen := data.generation
 
 	so_path := join_path(
-		{pkg_path, "tmp", fmt.tprintf("%s_gen%d%s", pkg_name, gen, hot_reload.SHARED_LIB_EXT)},
+		{
+			pkg_path,
+			"tmp",
+			fmt.tprintf(
+				"%s_gen%d%s",
+				pkg_name,
+				gen,
+				hot_reload.SHARED_LIB_EXT,
+			),
+		},
 	)
 	log.debugf("hot reload: compiling '%s' -> '%s'", build_pkg_path, so_path)
-	compile_result := hot_reload.compile_module(build_pkg_path, so_path, data.collection_flags)
+	compile_result := hot_reload.compile_module(
+		build_pkg_path,
+		so_path,
+		data.collection_flags,
+	)
 	if !compile_result.ok {
-		log.errorf("hot reload: compile failed for '%s': %s", pkg_path, compile_result.error_msg)
+		log.errorf(
+			"hot reload: compile failed for '%s': %s",
+			pkg_path,
+			compile_result.error_msg,
+		)
 		return "", false
 	}
 
@@ -1352,7 +1589,11 @@ compile_package :: proc(data: ^Hot_Reload_Actor_Data, pkg_path: string, pkg_name
 }
 
 @(private)
-load_and_swap :: proc(data: ^Hot_Reload_Actor_Data, actor_names: []string, so_path: string) {
+load_and_swap :: proc(
+	data: ^Hot_Reload_Actor_Data,
+	actor_names: []string,
+	so_path: string,
+) {
 	for name in actor_names {
 		meta, exists := &data.actor_meta[name]
 		if !exists do continue
@@ -1363,7 +1604,10 @@ load_and_swap :: proc(data: ^Hot_Reload_Actor_Data, actor_names: []string, so_pa
 		specs: [dynamic]hot_reload.Symbol_Spec
 		specs.allocator = context.temp_allocator
 		for field_name in meta.behaviour_field_names {
-			append(&specs, hot_reload.Symbol_Spec{name = field_name, required = false})
+			append(
+				&specs,
+				hot_reload.Symbol_Spec{name = field_name, required = false},
+			)
 		}
 
 		mod, load_err := hot_reload.load_module(
@@ -1452,7 +1696,10 @@ register_for_hot_reload :: proc($T: typeid, pid: PID, name: string) {
 				if field_name == "actor_type" do continue
 				if field_idx >= MAX_BEHAVIOUR_FIELDS do break
 
-				msg.field_name_lens[field_idx] = write_fixed(&msg.field_names[field_idx], field_name)
+				msg.field_name_lens[field_idx] = write_fixed(
+					&msg.field_names[field_idx],
+					field_name,
+				)
 				field_idx += 1
 			}
 			msg.field_count = field_idx
@@ -1471,10 +1718,16 @@ register_for_hot_reload :: proc($T: typeid, pid: PID, name: string) {
 			field_count := min(int(st.field_count), MAX_STATE_FIELDS)
 			for idx in 0 ..< field_count {
 				fname := st.names[idx]
-				msg.state_field_lens[idx] = write_fixed(&msg.state_field_names[idx], fname)
+				msg.state_field_lens[idx] = write_fixed(
+					&msg.state_field_names[idx],
+					fname,
+				)
 
 				type_str := type_info_to_string(st.types[idx])
-				msg.state_field_type_lens[idx] = write_fixed(&msg.state_field_types[idx], type_str)
+				msg.state_field_type_lens[idx] = write_fixed(
+					&msg.state_field_types[idx],
+					type_str,
+				)
 			}
 			msg.state_field_count = field_count
 		}
@@ -1524,7 +1777,11 @@ type_info_to_string :: proc(ti: ^runtime.Type_Info) -> string {
 	case runtime.Type_Info_Dynamic_Array:
 		return fmt.tprintf("[dynamic]%s", type_info_to_string(v.elem))
 	case runtime.Type_Info_Map:
-		return fmt.tprintf("map[%s]%s", type_info_to_string(v.key), type_info_to_string(v.value))
+		return fmt.tprintf(
+			"map[%s]%s",
+			type_info_to_string(v.key),
+			type_info_to_string(v.value),
+		)
 	}
 
 	return "?"

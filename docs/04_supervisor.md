@@ -8,13 +8,30 @@ Any actor with children is a supervisor. Supervisors monitor their children and 
 cfg := act.make_actor_config(
     children             = act.make_children(spawn_worker1, spawn_worker2),
     supervision_strategy = .ONE_FOR_ONE,
-    restart_policy       = .PERMANENT,
     max_restarts         = 3,
     restart_window       = 5 * time.Second,
 )
 
 pid, ok := act.spawn("supervisor", Supervisor_Data{}, supervisor_behaviour, cfg)
 ```
+
+The strategy and the restart limits belong to the supervisor. The restart policy belongs
+to each child: it is read from the child's own config when the child terminates, so one
+supervisor can hold a `.PERMANENT` daemon next to a `.TRANSIENT` job that is allowed to
+finish.
+
+```odin
+spawn_worker1 :: proc(name: string, parent: act.PID) -> (act.PID, bool) {
+    return act.spawn_child("worker1", Worker{}, worker_behaviour,
+        act.make_actor_config(restart_policy = .TRANSIENT))
+}
+```
+
+A child terminated with `.KILLED` is left in place and never restarted by that
+termination: the strategies use it to clear siblings they are about to restart
+themselves. A child that was spawned directly with `parent_pid` rather than through a
+spawn function has nothing to restart from, so it is removed from the child list when it
+dies and never restarted.
 
 ## Strategies
 

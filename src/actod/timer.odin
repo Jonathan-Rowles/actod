@@ -103,16 +103,20 @@ reset_timer_registry :: proc() {
 	NODE.timer_registry.index_map = {}
 }
 
+init_timer_registry :: proc() {
+	registry_allocator := get_system_allocator()
+	pq.init(
+		&NODE.timer_registry.heap,
+		timer_heap_less,
+		timer_heap_swap,
+		allocator = registry_allocator,
+	)
+	NODE.timer_registry.index_map = make(map[Timer_Key]int, registry_allocator)
+}
+
 @(private)
 spawn_timer_child :: proc(_name: string, parent_pid: PID) -> (PID, bool) {
-	pid, ok := start_timer_actor(parent_pid)
-	if !ok {
-		panic_at(
-			NODE.config.loc,
-			"node startup failed: the timer actor could not be spawned, set_timer and cancel_timer would never fire",
-		)
-	}
-	return pid, ok
+	return start_timer_actor(parent_pid)
 }
 
 @(private)
@@ -149,7 +153,11 @@ fire_due_timers :: proc() -> int {
 
 	for i in 0 ..< fired_count {
 		if NODE.config.sim_mode {
-			sim_trace_record(.Timer_Fire, u64(fired_buf[i].owner), u64(fired_buf[i].id))
+			sim_trace_record(
+				.Timer_Fire,
+				u64(fired_buf[i].owner),
+				u64(fired_buf[i].id),
+			)
 		}
 		_ = send_message(fired_buf[i].owner, Timer_Tick{id = fired_buf[i].id})
 	}
@@ -159,7 +167,6 @@ fire_due_timers :: proc() -> int {
 @(private)
 timer_actor_init :: proc(data: ^Timer_Actor_Data) {
 	sync.atomic_store(&data.should_stop, 0)
-	pq.init(&NODE.timer_registry.heap, timer_heap_less, timer_heap_swap)
 
 	if NODE.config.sim_mode do return
 
@@ -235,7 +242,11 @@ timer_actor_terminate :: proc(data: ^Timer_Actor_Data) {
 }
 
 @(private)
-timer_actor_handle_message :: proc(data: ^Timer_Actor_Data, from: PID, msg: any) {
+timer_actor_handle_message :: proc(
+	data: ^Timer_Actor_Data,
+	from: PID,
+	msg: any,
+) {
 	switch v in msg {
 	case Start_Timer:
 		sync.mutex_lock(&NODE.timer_registry.lock)
@@ -294,7 +305,10 @@ timer_actor_handle_message :: proc(data: ^Timer_Actor_Data, from: PID, msg: any)
 			entry := NODE.timer_registry.heap.queue[i]
 			if entry.owner == v.owner {
 				pq.remove(&NODE.timer_registry.heap, i)
-				delete_key(&NODE.timer_registry.index_map, Timer_Key{entry.id, entry.owner})
+				delete_key(
+					&NODE.timer_registry.index_map,
+					Timer_Key{entry.id, entry.owner},
+				)
 			} else {
 				i += 1
 			}
@@ -313,7 +327,10 @@ start_timer_actor :: proc(parent_pid: PID = 0) -> (PID, bool) {
 			init = timer_actor_init,
 			terminate = timer_actor_terminate,
 		},
-		make_actor_config(restart_policy = .PERMANENT, supervision_strategy = .ONE_FOR_ONE),
+		make_actor_config(
+			restart_policy = .PERMANENT,
+			supervision_strategy = .ONE_FOR_ONE,
+		),
 		parent_pid = parent_pid,
 	)
 	if ok {

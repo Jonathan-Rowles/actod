@@ -16,18 +16,33 @@ Distributed_Receiver_Data :: struct {
 	done:           ^sync.Sema,
 }
 
-Distributed_Receiver_Behaviour :: actod.Actor_Behaviour(Distributed_Receiver_Data) {
-	handle_message = proc(data: ^Distributed_Receiver_Data, from: actod.PID, msg: any) {
+Distributed_Receiver_Behaviour :: actod.Actor_Behaviour(
+	Distributed_Receiver_Data,
+) {
+	handle_message = proc(
+		data: ^Distributed_Receiver_Data,
+		from: actod.PID,
+		msg: any,
+	) {
 		switch m in msg {
 		case shared.Two_Node_Message:
 			content := shared.get_message_content(m)
 			sender := shared.get_message_sender(m)
-			log.infof("Received distributed message: %d - %s from %s\n", m.id, content, sender)
+			log.infof(
+				"Received distributed message: %d - %s from %s\n",
+				m.id,
+				content,
+				sender,
+			)
 			delete(content)
 			delete(sender)
 			append(&data.messages, m)
 
-			resp := shared.make_two_node_response(m.id, "ACK", actod.get_local_node_name())
+			resp := shared.make_two_node_response(
+				m.id,
+				"ACK",
+				actod.get_local_node_name(),
+			)
 			_ = actod.send_message(from, resp)
 
 			if len(data.messages) >= data.expected_count {
@@ -42,8 +57,14 @@ Distributed_Echo_Actor_Data :: struct {
 	received_count: int,
 }
 
-Distributed_Echo_Actor_Behaviour :: actod.Actor_Behaviour(Distributed_Echo_Actor_Data) {
-	handle_message = proc(data: ^Distributed_Echo_Actor_Data, from: actod.PID, msg: any) {
+Distributed_Echo_Actor_Behaviour :: actod.Actor_Behaviour(
+	Distributed_Echo_Actor_Data,
+) {
+	handle_message = proc(
+		data: ^Distributed_Echo_Actor_Data,
+		from: actod.PID,
+		msg: any,
+	) {
 		switch m in msg {
 		case shared.Distributed_Echo_Request:
 			data.received_count += 1
@@ -64,8 +85,14 @@ Distributed_Collector_Data :: struct {
 	done:           ^sync.Sema,
 }
 
-Distributed_Collector_Behaviour :: actod.Actor_Behaviour(Distributed_Collector_Data) {
-	handle_message = proc(data: ^Distributed_Collector_Data, from: actod.PID, msg: any) {
+Distributed_Collector_Behaviour :: actod.Actor_Behaviour(
+	Distributed_Collector_Data,
+) {
+	handle_message = proc(
+		data: ^Distributed_Collector_Data,
+		from: actod.PID,
+		msg: any,
+	) {
 		switch m in msg {
 		case shared.Distributed_Echo_Response:
 			fmt.printf(
@@ -85,7 +112,10 @@ Distributed_Collector_Behaviour :: actod.Actor_Behaviour(Distributed_Collector_D
 				sync.sema_post(data.done)
 			}
 		case:
-			fmt.printf("[Collector] Received unexpected message type: %T\n", msg)
+			fmt.printf(
+				"[Collector] Received unexpected message type: %T\n",
+				msg,
+			)
 		}
 	},
 }
@@ -96,7 +126,11 @@ test_distributed_communication :: proc(t: ^testing.T) {
 		expected_count = 1,
 		done           = &received,
 	}
-	_, ok := actod.spawn("dist_receiver", receiver_data, Distributed_Receiver_Behaviour)
+	_, ok := actod.spawn(
+		"dist_receiver",
+		receiver_data,
+		Distributed_Receiver_Behaviour,
+	)
 	expect(t, ok, "Failed to spawn receiver actor")
 
 	node2_desc := os.Process_Desc {
@@ -118,7 +152,10 @@ test_distributed_communication :: proc(t: ^testing.T) {
 		panic("failed to start node2")
 	}
 
-	success := sync.sema_wait_with_timeout(&received, scaled_timeout(3 * time.Second))
+	success := sync.sema_wait_with_timeout(
+		&received,
+		scaled_timeout(3 * time.Second),
+	)
 	expect(t, success, "Failed to receive message from remote node")
 
 	_ = os.process_kill(remote_process)
@@ -131,7 +168,11 @@ test_distributed_wrong_password_rejected :: proc(t: ^testing.T) {
 		expected_count = 1,
 		done           = &received,
 	}
-	_, ok := actod.spawn("dist_receiver", receiver_data, Distributed_Receiver_Behaviour)
+	_, ok := actod.spawn(
+		"dist_receiver",
+		receiver_data,
+		Distributed_Receiver_Behaviour,
+	)
 	expect(t, ok, "Failed to spawn receiver actor")
 
 	node2_desc := os.Process_Desc {
@@ -153,8 +194,15 @@ test_distributed_wrong_password_rejected :: proc(t: ^testing.T) {
 		panic("failed to start node2")
 	}
 
-	delivered := sync.sema_wait_with_timeout(&received, scaled_timeout(2 * time.Second))
-	expect(t, !delivered, "Message from a wrong-password peer must be rejected")
+	delivered := sync.sema_wait_with_timeout(
+		&received,
+		scaled_timeout(2 * time.Second),
+	)
+	expect(
+		t,
+		!delivered,
+		"Message from a wrong-password peer must be rejected",
+	)
 
 	_ = os.process_kill(remote_process)
 	_, _ = os.process_wait(remote_process)
@@ -243,7 +291,11 @@ test_distributed_network_message_routing :: proc(t: ^testing.T) {
 		address = net.IP4_Loopback,
 		port    = test_base_port + 1,
 	}
-	_, reg2 := actod.register_node("RelayNode2", node2_addr, .TCP_Custom_Protocol)
+	_, reg2 := actod.register_node(
+		"RelayNode2",
+		node2_addr,
+		.TCP_Custom_Protocol,
+	)
 	expect(t, reg2, "Failed to register Node2")
 
 	msg := shared.Network_Test_Request {
@@ -253,7 +305,10 @@ test_distributed_network_message_routing :: proc(t: ^testing.T) {
 	err := actod.send_message_name("relay_actor@RelayNode2", msg)
 	expect(t, err == .OK, "Failed to send to relay node")
 
-	success := sync.sema_wait_with_timeout(&received, scaled_timeout(3 * time.Second))
+	success := sync.sema_wait_with_timeout(
+		&received,
+		scaled_timeout(3 * time.Second),
+	)
 	expect(t, success, "Failed to receive message back through network relay")
 }
 
@@ -271,7 +326,11 @@ test_distributed_concurrent_network_messages :: proc(t: ^testing.T) {
 	}
 
 	Concurrent_Test_Behaviour :: actod.Actor_Behaviour(Concurrent_Test_Data) {
-		handle_message = proc(data: ^Concurrent_Test_Data, from: actod.PID, msg: any) {
+		handle_message = proc(
+			data: ^Concurrent_Test_Data,
+			from: actod.PID,
+			msg: any,
+		) {
 			switch m in msg {
 			case shared.Two_Node_Message:
 				if len(data.messages) == 0 {
@@ -293,7 +352,11 @@ test_distributed_concurrent_network_messages :: proc(t: ^testing.T) {
 		start_time     = time.now(),
 	}
 
-	_, ok := actod.spawn("burst_receiver", test_data, Concurrent_Test_Behaviour)
+	_, ok := actod.spawn(
+		"burst_receiver",
+		test_data,
+		Concurrent_Test_Behaviour,
+	)
 	expect(t, ok, "Failed to spawn receiver actor")
 
 	remote_desc := os.Process_Desc {
@@ -325,7 +388,11 @@ test_distributed_concurrent_network_messages :: proc(t: ^testing.T) {
 	expect(
 		t,
 		success,
-		fmt.tprintf("Failed to receive all %d messages in %v", message_count, timeout),
+		fmt.tprintf(
+			"Failed to receive all %d messages in %v",
+			message_count,
+			timeout,
+		),
 	)
 }
 
@@ -337,7 +404,11 @@ test_connection_lifecycle :: proc(t: ^testing.T) {
 	}
 
 	Lifecycle_Test_Behaviour :: actod.Actor_Behaviour(Lifecycle_Test_Data) {
-		handle_message = proc(data: ^Lifecycle_Test_Data, from: actod.PID, msg: any) {
+		handle_message = proc(
+			data: ^Lifecycle_Test_Data,
+			from: actod.PID,
+			msg: any,
+		) {
 			switch m in msg {
 			case shared.Network_Test_Response:
 				append(&data.responses, m)
@@ -354,7 +425,11 @@ test_connection_lifecycle :: proc(t: ^testing.T) {
 		done           = &done,
 	}
 
-	_, ok := actod.spawn("lifecycle_test_actor", test_data, Lifecycle_Test_Behaviour)
+	_, ok := actod.spawn(
+		"lifecycle_test_actor",
+		test_data,
+		Lifecycle_Test_Behaviour,
+	)
 	expect(t, ok, "Failed to spawn test actor")
 
 	remote_desc := os.Process_Desc {
@@ -393,7 +468,11 @@ test_connection_lifecycle :: proc(t: ^testing.T) {
 		address = net.IP4_Loopback,
 		port    = test_base_port + 1,
 	}
-	_, reg_ok := actod.register_node("LifecycleNode", remote_addr, .TCP_Custom_Protocol)
+	_, reg_ok := actod.register_node(
+		"LifecycleNode",
+		remote_addr,
+		.TCP_Custom_Protocol,
+	)
 	expect(t, reg_ok, "Failed to register remote node")
 
 	time.sleep(200 * time.Millisecond)
@@ -408,7 +487,10 @@ test_connection_lifecycle :: proc(t: ^testing.T) {
 		time.sleep(100 * time.Millisecond)
 	}
 
-	success := sync.sema_wait_with_timeout(&done, scaled_timeout(3 * time.Second))
+	success := sync.sema_wait_with_timeout(
+		&done,
+		scaled_timeout(3 * time.Second),
+	)
 	expect(t, success, "Failed to receive all responses")
 }
 
@@ -447,13 +529,21 @@ test_lifecycle_broadcast :: proc(t: ^testing.T) {
 	for _ in 0 ..< scaled_attempts(30) {
 		pid, ok := actod.get_actor_pid("broadcast_test_actor@BroadcastNode")
 		if ok && pid != 0 {
-			expect(t, !actod.is_local_pid(pid), "Broadcast actor should be a remote PID")
+			expect(
+				t,
+				!actod.is_local_pid(pid),
+				"Broadcast actor should be a remote PID",
+			)
 			found = true
 			break
 		}
 		time.sleep(100 * time.Millisecond)
 	}
-	expect(t, found, "Remote actor should appear via lifecycle broadcast within 5 seconds")
+	expect(
+		t,
+		found,
+		"Remote actor should appear via lifecycle broadcast within 5 seconds",
+	)
 }
 
 test_registry_exchange :: proc(t: ^testing.T) {
@@ -491,16 +581,28 @@ test_registry_exchange :: proc(t: ^testing.T) {
 	found_actor_2 := false
 	for _ in 0 ..< scaled_attempts(30) {
 		if !found_actor_1 {
-			pid1, ok1 := actod.get_actor_pid("pre_existing_actor_1@RegistryNode")
+			pid1, ok1 := actod.get_actor_pid(
+				"pre_existing_actor_1@RegistryNode",
+			)
 			if ok1 && pid1 != 0 {
-				expect(t, !actod.is_local_pid(pid1), "Actor 1 should be a remote PID")
+				expect(
+					t,
+					!actod.is_local_pid(pid1),
+					"Actor 1 should be a remote PID",
+				)
 				found_actor_1 = true
 			}
 		}
 		if !found_actor_2 {
-			pid2, ok2 := actod.get_actor_pid("pre_existing_actor_2@RegistryNode")
+			pid2, ok2 := actod.get_actor_pid(
+				"pre_existing_actor_2@RegistryNode",
+			)
 			if ok2 && pid2 != 0 {
-				expect(t, !actod.is_local_pid(pid2), "Actor 2 should be a remote PID")
+				expect(
+					t,
+					!actod.is_local_pid(pid2),
+					"Actor 2 should be a remote PID",
+				)
 				found_actor_2 = true
 			}
 		}
@@ -527,7 +629,13 @@ Spawn_Test_Data :: struct {
 	parent:      actod.PID,
 }
 
-spawn_test_worker :: proc(name: string, parent_pid: actod.PID) -> (actod.PID, bool) {
+spawn_test_worker :: proc(
+	name: string,
+	parent_pid: actod.PID,
+) -> (
+	actod.PID,
+	bool,
+) {
 	actor_type, _ := actod.register_actor_type("spawn_test_worker")
 	data := Spawn_Test_Data{}
 	behaviour := actod.Actor_Behaviour(Spawn_Test_Data) {
@@ -536,7 +644,11 @@ spawn_test_worker :: proc(name: string, parent_pid: actod.PID) -> (actod.PID, bo
 			data.initialized = true
 			data.parent = actod.get_actor_parent(actod.get_self_pid())
 		},
-		handle_message = proc(data: ^Spawn_Test_Data, from: actod.PID, msg: any) {
+		handle_message = proc(
+			data: ^Spawn_Test_Data,
+			from: actod.PID,
+			msg: any,
+		) {
 			switch m in msg {
 			case shared.Network_Test_Request:
 				response := shared.Network_Test_Response {
@@ -568,7 +680,11 @@ test_spawn_by_name :: proc(t: ^testing.T) {
 	expect(
 		t,
 		pid_type == SPAWN_TEST_TYPE,
-		fmt.tprintf("Actor type in PID should be %d, got %d", SPAWN_TEST_TYPE, pid_type),
+		fmt.tprintf(
+			"Actor type in PID should be %d, got %d",
+			SPAWN_TEST_TYPE,
+			pid_type,
+		),
 	)
 
 	done := sync.Sema{}
@@ -578,7 +694,11 @@ test_spawn_by_name :: proc(t: ^testing.T) {
 		target:   actod.PID,
 	}
 	Collector_Behaviour :: actod.Actor_Behaviour(Collector_Data) {
-		handle_message = proc(data: ^Collector_Data, from: actod.PID, msg: any) {
+		handle_message = proc(
+			data: ^Collector_Data,
+			from: actod.PID,
+			msg: any,
+		) {
 			switch m in msg {
 			case shared.Network_Test_Request:
 				_ = actod.send_message(data.target, m)
@@ -603,7 +723,10 @@ test_spawn_by_name :: proc(t: ^testing.T) {
 	}
 	_ = actod.send_message(collector_pid, req)
 
-	success := sync.sema_wait_with_timeout(&done, scaled_timeout(2 * time.Second))
+	success := sync.sema_wait_with_timeout(
+		&done,
+		scaled_timeout(2 * time.Second),
+	)
 	expect(t, success, "Should receive response from spawned actor")
 
 	parent_pid := collector_pid
@@ -620,7 +743,11 @@ test_spawn_by_name :: proc(t: ^testing.T) {
 	expect(
 		t,
 		actual_parent == parent_pid,
-		fmt.tprintf("Parent PID should be %v, got %v", parent_pid, actual_parent),
+		fmt.tprintf(
+			"Parent PID should be %v, got %v",
+			parent_pid,
+			actual_parent,
+		),
 	)
 
 	hash := actod.get_spawn_func_hash("spawn_test_worker")
@@ -655,7 +782,11 @@ test_connection_reconnection :: proc(t: ^testing.T) {
 	}
 
 	Reconnect_Test_Behaviour :: actod.Actor_Behaviour(Reconnect_Test_Data) {
-		handle_message = proc(data: ^Reconnect_Test_Data, from: actod.PID, msg: any) {
+		handle_message = proc(
+			data: ^Reconnect_Test_Data,
+			from: actod.PID,
+			msg: any,
+		) {
 			switch m in msg {
 			case shared.Network_Test_Response:
 				append(&data.responses, m)
@@ -663,7 +794,8 @@ test_connection_reconnection :: proc(t: ^testing.T) {
 				if count == data.phase1_count && data.phase1_done != nil {
 					sync.sema_post(data.phase1_done)
 				}
-				if count == data.phase1_count + data.phase2_count && data.phase2_done != nil {
+				if count == data.phase1_count + data.phase2_count &&
+				   data.phase2_done != nil {
 					sync.sema_post(data.phase2_done)
 				}
 			}
@@ -679,13 +811,23 @@ test_connection_reconnection :: proc(t: ^testing.T) {
 		phase2_done  = &phase2_done,
 	}
 
-	_, ok := actod.spawn("reconnect_test_actor", test_data, Reconnect_Test_Behaviour)
+	_, ok := actod.spawn(
+		"reconnect_test_actor",
+		test_data,
+		Reconnect_Test_Behaviour,
+	)
 	expect(t, ok, "Failed to spawn test actor")
 
 	reconnect_port := test_base_port + 1
 	reconnect_base := test_base_port
 
-	start_remote :: proc(node_port: int, reply_port: int) -> (os.Process, bool) {
+	start_remote :: proc(
+		node_port: int,
+		reply_port: int,
+	) -> (
+		os.Process,
+		bool,
+	) {
 		desc := os.Process_Desc {
 			command = []string{INTEGRATION_TEST_BIN},
 			stderr  = os.stderr,
@@ -721,7 +863,11 @@ test_connection_reconnection :: proc(t: ^testing.T) {
 		address = net.IP4_Loopback,
 		port    = reconnect_port,
 	}
-	_, reg_ok := actod.register_node("ReconnectNode", remote_addr, .TCP_Custom_Protocol)
+	_, reg_ok := actod.register_node(
+		"ReconnectNode",
+		remote_addr,
+		.TCP_Custom_Protocol,
+	)
 	expect(t, reg_ok, "Failed to register remote node")
 
 	time.sleep(200 * time.Millisecond)
@@ -732,11 +878,18 @@ test_connection_reconnection :: proc(t: ^testing.T) {
 			message = fmt.tprintf("Phase 1 message %d", i),
 		}
 		err := actod.send_message_name("lifecycle_echo@ReconnectNode", msg)
-		expect(t, err == .OK, fmt.tprintf("Failed to send phase 1 message %d", i))
+		expect(
+			t,
+			err == .OK,
+			fmt.tprintf("Failed to send phase 1 message %d", i),
+		)
 		time.sleep(100 * time.Millisecond)
 	}
 
-	phase1_success := sync.sema_wait_with_timeout(&phase1_done, scaled_timeout(3 * time.Second))
+	phase1_success := sync.sema_wait_with_timeout(
+		&phase1_done,
+		scaled_timeout(3 * time.Second),
+	)
 	expect(t, phase1_success, "Failed to complete phase 1")
 
 	_ = os.process_kill(remote_process)
@@ -763,12 +916,23 @@ test_connection_reconnection :: proc(t: ^testing.T) {
 			time.sleep(200 * time.Millisecond)
 			err = actod.send_message_name("lifecycle_echo@ReconnectNode", msg)
 		}
-		expect(t, err == .OK, fmt.tprintf("Failed to send phase 2 message %d: %v", i, err))
+		expect(
+			t,
+			err == .OK,
+			fmt.tprintf("Failed to send phase 2 message %d: %v", i, err),
+		)
 		time.sleep(100 * time.Millisecond)
 	}
 
-	phase2_success := sync.sema_wait_with_timeout(&phase2_done, scaled_timeout(5 * time.Second))
-	expect(t, phase2_success, "Failed to complete phase 2 - reconnection may have failed")
+	phase2_success := sync.sema_wait_with_timeout(
+		&phase2_done,
+		scaled_timeout(5 * time.Second),
+	)
+	expect(
+		t,
+		phase2_success,
+		"Failed to complete phase 2 - reconnection may have failed",
+	)
 }
 
 
@@ -778,7 +942,13 @@ g_supervision_target_node: string
 @(private)
 g_remote_child_counter: u64
 
-local_supervision_worker_stub :: proc(name: string, parent_pid: actod.PID) -> (actod.PID, bool) {
+local_supervision_worker_stub :: proc(
+	name: string,
+	parent_pid: actod.PID,
+) -> (
+	actod.PID,
+	bool,
+) {
 	return 0, false
 }
 
@@ -795,7 +965,13 @@ create_remote_crash_child :: proc() -> actod.SPAWN {
 		}
 }
 
-start_supervision_server :: proc(node_port: int, base_port: int) -> (os.Process, bool) {
+start_supervision_server :: proc(
+	node_port: int,
+	base_port: int,
+) -> (
+	os.Process,
+	bool,
+) {
 	desc := os.Process_Desc {
 		command = []string{INTEGRATION_TEST_BIN},
 		stderr  = os.stderr,
@@ -818,9 +994,15 @@ start_supervision_server :: proc(node_port: int, base_port: int) -> (os.Process,
 }
 
 test_remote_spawn_basic :: proc(t: ^testing.T) {
-	_ = actod.register_spawn_func("supervision_worker", local_supervision_worker_stub)
+	_ = actod.register_spawn_func(
+		"supervision_worker",
+		local_supervision_worker_stub,
+	)
 
-	remote_process, start_ok := start_supervision_server(test_base_port + 1, test_base_port)
+	remote_process, start_ok := start_supervision_server(
+		test_base_port + 1,
+		test_base_port,
+	)
 	expect(t, start_ok, "Failed to start supervision server")
 	defer {
 		_ = os.process_kill(remote_process)
@@ -833,12 +1015,20 @@ test_remote_spawn_basic :: proc(t: ^testing.T) {
 		address = net.IP4_Loopback,
 		port    = test_base_port + 1,
 	}
-	_, reg_ok := actod.register_node("SupervisionNode", remote_addr, .TCP_Custom_Protocol)
+	_, reg_ok := actod.register_node(
+		"SupervisionNode",
+		remote_addr,
+		.TCP_Custom_Protocol,
+	)
 	expect(t, reg_ok, "Failed to register remote node")
 
 	time.sleep(300 * time.Millisecond)
 
-	pid, spawn_ok := actod.spawn_remote("supervision_worker", "remote-worker-1", "SupervisionNode")
+	pid, spawn_ok := actod.spawn_remote(
+		"supervision_worker",
+		"remote-worker-1",
+		"SupervisionNode",
+	)
 	expect(t, spawn_ok, "spawn_remote should succeed")
 	expect(t, pid != 0, "Remote PID should not be zero")
 	expect(t, !actod.is_local_pid(pid), "Remote PID should not be local")
@@ -852,7 +1042,11 @@ test_remote_spawn_basic :: proc(t: ^testing.T) {
 	}
 
 	Pong_Collector_Behaviour :: actod.Actor_Behaviour(Pong_Collector_Data) {
-		handle_message = proc(data: ^Pong_Collector_Data, from: actod.PID, msg: any) {
+		handle_message = proc(
+			data: ^Pong_Collector_Data,
+			from: actod.PID,
+			msg: any,
+		) {
 			switch m in msg {
 			case shared.Supervision_Ping:
 				_ = actod.send_message(data.target, m)
@@ -878,16 +1072,25 @@ test_remote_spawn_basic :: proc(t: ^testing.T) {
 	err := actod.send_message(collector_pid, ping)
 	expect(t, err == .OK, "Should send ping via the collector")
 
-	success := sync.sema_wait_with_timeout(&done, scaled_timeout(3 * time.Second))
+	success := sync.sema_wait_with_timeout(
+		&done,
+		scaled_timeout(3 * time.Second),
+	)
 	expect(t, success, "Should receive pong from remote actor")
 
 	_ = actod.terminate_actor(collector_pid)
 }
 
 test_remote_child_crash_notification :: proc(t: ^testing.T) {
-	_ = actod.register_spawn_func("supervision_worker", local_supervision_worker_stub)
+	_ = actod.register_spawn_func(
+		"supervision_worker",
+		local_supervision_worker_stub,
+	)
 
-	remote_process, start_ok := start_supervision_server(test_base_port + 1, test_base_port)
+	remote_process, start_ok := start_supervision_server(
+		test_base_port + 1,
+		test_base_port,
+	)
 	expect(t, start_ok, "Failed to start supervision server")
 	defer {
 		_ = os.process_kill(remote_process)
@@ -900,7 +1103,11 @@ test_remote_child_crash_notification :: proc(t: ^testing.T) {
 		address = net.IP4_Loopback,
 		port    = test_base_port + 1,
 	}
-	_, reg_ok := actod.register_node("SupervisionNode", remote_addr, .TCP_Custom_Protocol)
+	_, reg_ok := actod.register_node(
+		"SupervisionNode",
+		remote_addr,
+		.TCP_Custom_Protocol,
+	)
 	expect(t, reg_ok, "Failed to register remote node")
 
 	time.sleep(300 * time.Millisecond)
@@ -913,7 +1120,11 @@ test_remote_child_crash_notification :: proc(t: ^testing.T) {
 	}
 
 	Observer_Behaviour :: actod.Actor_Behaviour(Observer_Data) {
-		handle_message = proc(data: ^Observer_Data, from: actod.PID, msg: any) {},
+		handle_message = proc(
+			data: ^Observer_Data,
+			from: actod.PID,
+			msg: any,
+		) {},
 		on_child_terminated = proc(
 			data: ^Observer_Data,
 			child_pid: actod.PID,
@@ -955,7 +1166,11 @@ test_remote_child_crash_notification :: proc(t: ^testing.T) {
 		spawn_hash,
 	)
 	expect(t, adopt_ok, "Observer should adopt the remote child")
-	expect(t, wait_for_child_count(observer_pid, 1, 2000), "Observer should have 1 child")
+	expect(
+		t,
+		wait_for_child_count(observer_pid, 1, 2000),
+		"Observer should have 1 child",
+	)
 
 	time.sleep(200 * time.Millisecond)
 
@@ -965,19 +1180,32 @@ test_remote_child_crash_notification :: proc(t: ^testing.T) {
 	err := actod.send_message(child_pid, crash_cmd)
 	expect(t, err == .OK, "Should send crash command to remote child")
 
-	success := sync.sema_wait_with_timeout(&done, scaled_timeout(3 * time.Second))
-	expect(t, success, "Observer should observe child termination via on_child_terminated")
+	success := sync.sema_wait_with_timeout(
+		&done,
+		scaled_timeout(3 * time.Second),
+	)
+	expect(
+		t,
+		success,
+		"Observer should observe child termination via on_child_terminated",
+	)
 
 	_ = actod.terminate_actor(observer_pid)
 }
 
 test_remote_one_for_one_restart :: proc(t: ^testing.T) {
-	_ = actod.register_spawn_func("supervision_worker", local_supervision_worker_stub)
+	_ = actod.register_spawn_func(
+		"supervision_worker",
+		local_supervision_worker_stub,
+	)
 
 	g_supervision_target_node = "SupervisionNode"
 	sync.atomic_store(&g_remote_child_counter, 0)
 
-	remote_process, start_ok := start_supervision_server(test_base_port + 1, test_base_port)
+	remote_process, start_ok := start_supervision_server(
+		test_base_port + 1,
+		test_base_port,
+	)
 	expect(t, start_ok, "Failed to start supervision server")
 	defer {
 		_ = os.process_kill(remote_process)
@@ -990,7 +1218,11 @@ test_remote_one_for_one_restart :: proc(t: ^testing.T) {
 		address = net.IP4_Loopback,
 		port    = test_base_port + 1,
 	}
-	_, reg_ok := actod.register_node("SupervisionNode", remote_addr, .TCP_Custom_Protocol)
+	_, reg_ok := actod.register_node(
+		"SupervisionNode",
+		remote_addr,
+		.TCP_Custom_Protocol,
+	)
 	expect(t, reg_ok, "Failed to register remote node")
 
 	time.sleep(300 * time.Millisecond)
@@ -1015,7 +1247,11 @@ test_remote_one_for_one_restart :: proc(t: ^testing.T) {
 	add_ok := actod.add_child(supervisor_pid, create_remote_crash_child())
 	expect(t, add_ok, "Should add remote child")
 
-	expect(t, wait_for_child_count(supervisor_pid, 1, 2000), "Should have 1 child")
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 1, 2000),
+		"Should have 1 child",
+	)
 
 	children := actod.get_children(supervisor_pid)
 	defer delete(children)
@@ -1033,10 +1269,19 @@ test_remote_one_for_one_restart :: proc(t: ^testing.T) {
 	err := actod.send_message(child_pid, crash_cmd)
 	expect(t, err == .OK, "Should send crash to remote child")
 
-	new_pid, changed := wait_for_child_pid_change(supervisor_pid, child_pid, 0, 5000)
+	new_pid, changed := wait_for_child_pid_change(
+		supervisor_pid,
+		child_pid,
+		0,
+		5000,
+	)
 	expect(t, changed, "Remote child should be restarted with new PID")
 	expect(t, new_pid != child_pid, "New PID should differ from old")
-	expect(t, !actod.is_local_pid(new_pid), "Restarted child should still be remote")
+	expect(
+		t,
+		!actod.is_local_pid(new_pid),
+		"Restarted child should still be remote",
+	)
 
 	verify_child_count(t, supervisor_pid, 1)
 
@@ -1045,12 +1290,18 @@ test_remote_one_for_one_restart :: proc(t: ^testing.T) {
 }
 
 test_remote_one_for_all_restart :: proc(t: ^testing.T) {
-	_ = actod.register_spawn_func("supervision_worker", local_supervision_worker_stub)
+	_ = actod.register_spawn_func(
+		"supervision_worker",
+		local_supervision_worker_stub,
+	)
 
 	g_supervision_target_node = "SupervisionNode"
 	sync.atomic_store(&g_remote_child_counter, 0)
 
-	remote_process, start_ok := start_supervision_server(test_base_port + 1, test_base_port)
+	remote_process, start_ok := start_supervision_server(
+		test_base_port + 1,
+		test_base_port,
+	)
 	expect(t, start_ok, "Failed to start supervision server")
 	defer {
 		_ = os.process_kill(remote_process)
@@ -1063,7 +1314,11 @@ test_remote_one_for_all_restart :: proc(t: ^testing.T) {
 		address = net.IP4_Loopback,
 		port    = test_base_port + 1,
 	}
-	_, reg_ok := actod.register_node("SupervisionNode", remote_addr, .TCP_Custom_Protocol)
+	_, reg_ok := actod.register_node(
+		"SupervisionNode",
+		remote_addr,
+		.TCP_Custom_Protocol,
+	)
 	expect(t, reg_ok, "Failed to register remote node")
 
 	time.sleep(300 * time.Millisecond)
@@ -1090,7 +1345,11 @@ test_remote_one_for_all_restart :: proc(t: ^testing.T) {
 		expect(t, add_ok, "Should add remote child")
 	}
 
-	expect(t, wait_for_child_count(supervisor_pid, 3, 3000), "Should have 3 children")
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 3, 3000),
+		"Should have 3 children",
+	)
 
 	initial_children := actod.get_children(supervisor_pid)
 	defer delete(initial_children)
@@ -1128,12 +1387,18 @@ test_remote_one_for_all_restart :: proc(t: ^testing.T) {
 }
 
 test_remote_rest_for_one_restart :: proc(t: ^testing.T) {
-	_ = actod.register_spawn_func("supervision_worker", local_supervision_worker_stub)
+	_ = actod.register_spawn_func(
+		"supervision_worker",
+		local_supervision_worker_stub,
+	)
 
 	g_supervision_target_node = "SupervisionNode"
 	sync.atomic_store(&g_remote_child_counter, 0)
 
-	remote_process, start_ok := start_supervision_server(test_base_port + 1, test_base_port)
+	remote_process, start_ok := start_supervision_server(
+		test_base_port + 1,
+		test_base_port,
+	)
 	expect(t, start_ok, "Failed to start supervision server")
 	defer {
 		_ = os.process_kill(remote_process)
@@ -1146,7 +1411,11 @@ test_remote_rest_for_one_restart :: proc(t: ^testing.T) {
 		address = net.IP4_Loopback,
 		port    = test_base_port + 1,
 	}
-	_, reg_ok := actod.register_node("SupervisionNode", remote_addr, .TCP_Custom_Protocol)
+	_, reg_ok := actod.register_node(
+		"SupervisionNode",
+		remote_addr,
+		.TCP_Custom_Protocol,
+	)
 	expect(t, reg_ok, "Failed to register remote node")
 
 	time.sleep(300 * time.Millisecond)
@@ -1173,7 +1442,11 @@ test_remote_rest_for_one_restart :: proc(t: ^testing.T) {
 		expect(t, add_ok, "Should add remote child")
 	}
 
-	expect(t, wait_for_child_count(supervisor_pid, 4, 3000), "Should have 4 children")
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 4, 3000),
+		"Should have 4 children",
+	)
 
 	initial_children := actod.get_children(supervisor_pid)
 	defer delete(initial_children)
@@ -1214,9 +1487,15 @@ test_remote_rest_for_one_restart :: proc(t: ^testing.T) {
 }
 
 test_remote_restart_via_registry_lookup :: proc(t: ^testing.T) {
-	_ = actod.register_spawn_func("supervision_worker", local_supervision_worker_stub)
+	_ = actod.register_spawn_func(
+		"supervision_worker",
+		local_supervision_worker_stub,
+	)
 
-	remote_process, start_ok := start_supervision_server(test_base_port + 1, test_base_port)
+	remote_process, start_ok := start_supervision_server(
+		test_base_port + 1,
+		test_base_port,
+	)
 	expect(t, start_ok, "Failed to start supervision server")
 	defer {
 		_ = os.process_kill(remote_process)
@@ -1229,7 +1508,11 @@ test_remote_restart_via_registry_lookup :: proc(t: ^testing.T) {
 		address = net.IP4_Loopback,
 		port    = test_base_port + 1,
 	}
-	_, reg_ok := actod.register_node("SupervisionNode", remote_addr, .TCP_Custom_Protocol)
+	_, reg_ok := actod.register_node(
+		"SupervisionNode",
+		remote_addr,
+		.TCP_Custom_Protocol,
+	)
 	expect(t, reg_ok, "Failed to register remote node")
 
 	time.sleep(300 * time.Millisecond)
@@ -1271,7 +1554,11 @@ test_remote_restart_via_registry_lookup :: proc(t: ^testing.T) {
 	)
 	expect(t, adopt_ok, "Should adopt remote child")
 
-	expect(t, wait_for_child_count(supervisor_pid, 1, 2000), "Should have 1 child")
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 1, 2000),
+		"Should have 1 child",
+	)
 
 	children := actod.get_children(supervisor_pid)
 	defer delete(children)
@@ -1287,10 +1574,19 @@ test_remote_restart_via_registry_lookup :: proc(t: ^testing.T) {
 	err := actod.send_message(remote_pid, crash_cmd)
 	expect(t, err == .OK, "Should send crash to remote child")
 
-	new_pid, changed := wait_for_child_pid_change(supervisor_pid, remote_pid, 0, 5000)
+	new_pid, changed := wait_for_child_pid_change(
+		supervisor_pid,
+		remote_pid,
+		0,
+		5000,
+	)
 	expect(t, changed, "Remote child should be restarted with new PID")
 	expect(t, new_pid != remote_pid, "New PID should differ from old")
-	expect(t, !actod.is_local_pid(new_pid), "Restarted child should still be remote")
+	expect(
+		t,
+		!actod.is_local_pid(new_pid),
+		"Restarted child should still be remote",
+	)
 
 	verify_child_count(t, supervisor_pid, 1)
 
@@ -1299,9 +1595,15 @@ test_remote_restart_via_registry_lookup :: proc(t: ^testing.T) {
 }
 
 test_remote_spawn_invalid_func_name :: proc(t: ^testing.T) {
-	_ = actod.register_spawn_func("supervision_worker", local_supervision_worker_stub)
+	_ = actod.register_spawn_func(
+		"supervision_worker",
+		local_supervision_worker_stub,
+	)
 
-	remote_process, start_ok := start_supervision_server(test_base_port + 1, test_base_port)
+	remote_process, start_ok := start_supervision_server(
+		test_base_port + 1,
+		test_base_port,
+	)
 	expect(t, start_ok, "Failed to start supervision server")
 	defer {
 		_ = os.process_kill(remote_process)
@@ -1314,7 +1616,11 @@ test_remote_spawn_invalid_func_name :: proc(t: ^testing.T) {
 		address = net.IP4_Loopback,
 		port    = test_base_port + 1,
 	}
-	_, reg_ok := actod.register_node("SupervisionNode", remote_addr, .TCP_Custom_Protocol)
+	_, reg_ok := actod.register_node(
+		"SupervisionNode",
+		remote_addr,
+		.TCP_Custom_Protocol,
+	)
 	expect(t, reg_ok, "Failed to register remote node")
 
 	time.sleep(300 * time.Millisecond)
@@ -1333,7 +1639,11 @@ test_remote_spawn_timeout :: proc(t: ^testing.T) {
 		address = net.IP4_Loopback,
 		port    = test_base_port + 1,
 	}
-	_, reg_ok := actod.register_node("DeadNode", dead_addr, .TCP_Custom_Protocol)
+	_, reg_ok := actod.register_node(
+		"DeadNode",
+		dead_addr,
+		.TCP_Custom_Protocol,
+	)
 	expect(t, reg_ok, "Failed to register dead node")
 
 	pid, spawn_ok := actod.spawn_remote(
@@ -1433,10 +1743,18 @@ test_mesh_discovery :: proc(t: ^testing.T) {
 	}
 
 	_, premature := actod.get_actor_pid("mesh_actor@MeshNodeC")
-	expect(t, !premature, "actors of an unregistered node must not be mirrored")
+	expect(
+		t,
+		!premature,
+		"actors of an unregistered node must not be mirrored",
+	)
 
 	node_c_info, node_c_info_ok := actod.get_node_info(node_c_id)
-	expect(t, node_c_info_ok, "discovered MeshNodeC must expose its directory address")
+	expect(
+		t,
+		node_c_info_ok,
+		"discovered MeshNodeC must expose its directory address",
+	)
 	_, _ = actod.register_node(
 		"MeshNodeC",
 		node_c_info.address,
@@ -1449,7 +1767,11 @@ test_mesh_discovery :: proc(t: ^testing.T) {
 	for _ in 0 ..< scaled_attempts(30) {
 		pid, ok := actod.get_actor_pid("mesh_actor@MeshNodeC")
 		if ok && pid != 0 {
-			expect(t, !actod.is_local_pid(pid), "mesh_actor should be a remote PID")
+			expect(
+				t,
+				!actod.is_local_pid(pid),
+				"mesh_actor should be a remote PID",
+			)
 			mesh_actor_pid = pid
 			found = true
 			break
@@ -1475,7 +1797,11 @@ test_mesh_discovery :: proc(t: ^testing.T) {
 	}
 
 	Mesh_Collector_Behaviour :: actod.Actor_Behaviour(Mesh_Collector_Data) {
-		handle_message = proc(data: ^Mesh_Collector_Data, from: actod.PID, msg: any) {
+		handle_message = proc(
+			data: ^Mesh_Collector_Data,
+			from: actod.PID,
+			msg: any,
+		) {
 			switch m in msg {
 			case shared.Network_Test_Request:
 				_ = actod.send_message(data.target, m)
@@ -1500,9 +1826,16 @@ test_mesh_discovery :: proc(t: ^testing.T) {
 		message = "hello from mesh test",
 	}
 	send_err := actod.send_message(collector_pid, req)
-	expect(t, send_err == .OK, "Should send message to mesh-discovered actor on MeshNodeC")
+	expect(
+		t,
+		send_err == .OK,
+		"Should send message to mesh-discovered actor on MeshNodeC",
+	)
 
-	got_response := sync.sema_wait_with_timeout(&done, scaled_timeout(3 * time.Second))
+	got_response := sync.sema_wait_with_timeout(
+		&done,
+		scaled_timeout(3 * time.Second),
+	)
 	expect(
 		t,
 		got_response,
@@ -1535,7 +1868,9 @@ PUBSUB_BROADCAST_PUBLISHER_TYPE: actod.Actor_Type
 PUBSUB_BROADCAST_SUBSCRIBER_COUNT :: 5
 
 test_distributed_pubsub_broadcast :: proc(t: ^testing.T) {
-	PUBSUB_BROADCAST_PUBLISHER_TYPE, _ = actod.register_actor_type("pubsub_broadcast_publisher")
+	PUBSUB_BROADCAST_PUBLISHER_TYPE, _ = actod.register_actor_type(
+		"pubsub_broadcast_publisher",
+	)
 
 	ack_count: i32 = 0
 	done := sync.Sema{}
@@ -1547,7 +1882,11 @@ test_distributed_pubsub_broadcast :: proc(t: ^testing.T) {
 	}
 
 	Ack_Collector_Behaviour :: actod.Actor_Behaviour(Ack_Collector_Data) {
-		handle_message = proc(data: ^Ack_Collector_Data, from: actod.PID, msg: any) {
+		handle_message = proc(
+			data: ^Ack_Collector_Data,
+			from: actod.PID,
+			msg: any,
+		) {
 			switch m in msg {
 			case shared.Pubsub_Broadcast_Ack:
 				count := sync.atomic_add(data.ack_count, 1) + 1
@@ -1573,11 +1912,20 @@ test_distributed_pubsub_broadcast :: proc(t: ^testing.T) {
 
 	pub_behaviour := actod.Actor_Behaviour(Pubsub_Bcast_Publisher_Data) {
 		actor_type = PUBSUB_BROADCAST_PUBLISHER_TYPE,
-		handle_message = proc(data: ^Pubsub_Bcast_Publisher_Data, from: actod.PID, msg: any) {
+		handle_message = proc(
+			data: ^Pubsub_Bcast_Publisher_Data,
+			from: actod.PID,
+			msg: any,
+		) {
 			switch m in msg {
 			case string:
 				if m == "publish" {
-					actod.broadcast(shared.Pubsub_Broadcast_Msg{value = 42, timestamp = 12345})
+					actod.broadcast(
+						shared.Pubsub_Broadcast_Msg {
+							value = 42,
+							timestamp = 12345,
+						},
+					)
 				}
 			}
 		},
@@ -1600,7 +1948,10 @@ test_distributed_pubsub_broadcast :: proc(t: ^testing.T) {
 				fmt.tprintf("TARGET_PORT=%d", test_base_port),
 				"AUTH_PASSWORD=test_dist_password",
 				"ACK_ACTOR=pubsub_ack_collector",
-				fmt.tprintf("SUBSCRIBER_COUNT=%d", PUBSUB_BROADCAST_SUBSCRIBER_COUNT),
+				fmt.tprintf(
+					"SUBSCRIBER_COUNT=%d",
+					PUBSUB_BROADCAST_SUBSCRIBER_COUNT,
+				),
 			},
 		),
 	}
@@ -1634,7 +1985,10 @@ test_distributed_pubsub_broadcast :: proc(t: ^testing.T) {
 
 	_ = actod.send_message(pub_pid, "publish")
 
-	success := sync.sema_wait_with_timeout(&done, scaled_timeout(5 * time.Second))
+	success := sync.sema_wait_with_timeout(
+		&done,
+		scaled_timeout(5 * time.Second),
+	)
 	expectf(
 		t,
 		success,
@@ -1662,14 +2016,19 @@ test_distributed_union_messages :: proc(t: ^testing.T) {
 	}
 
 	Union_Receiver_Behaviour :: actod.Actor_Behaviour(Union_Receiver_Data) {
-		handle_message = proc(data: ^Union_Receiver_Data, from: actod.PID, msg: any) {
+		handle_message = proc(
+			data: ^Union_Receiver_Data,
+			from: actod.PID,
+			msg: any,
+		) {
 			switch m in msg {
 			case shared.Network_Union_Message:
 				switch v in m {
 				case shared.Network_Union_Ping:
 					data.ping_ok = v.seq == 42
 				case shared.Network_Union_Chat:
-					data.chat_ok = v.name == "alice" && v.content == "hello from remote"
+					data.chat_ok =
+						v.name == "alice" && v.content == "hello from remote"
 				}
 
 				ack := shared.Network_Union_Ack{}
@@ -1695,7 +2054,11 @@ test_distributed_union_messages :: proc(t: ^testing.T) {
 		done      = &done,
 		expected  = expected_acks,
 	}
-	_, ok := actod.spawn("union_receiver", receiver_data, Union_Receiver_Behaviour)
+	_, ok := actod.spawn(
+		"union_receiver",
+		receiver_data,
+		Union_Receiver_Behaviour,
+	)
 	expect(t, ok, "Failed to spawn union receiver actor")
 
 	node2_desc := os.Process_Desc {
@@ -1721,7 +2084,10 @@ test_distributed_union_messages :: proc(t: ^testing.T) {
 		_, _ = os.process_wait(remote_process)
 	}
 
-	success := sync.sema_wait_with_timeout(&done, scaled_timeout(5 * time.Second))
+	success := sync.sema_wait_with_timeout(
+		&done,
+		scaled_timeout(5 * time.Second),
+	)
 	expectf(
 		t,
 		success,
@@ -1754,7 +2120,11 @@ test_distributed_byte_slice_messages :: proc(t: ^testing.T) {
 	}
 
 	Bytes_Receiver_Behaviour :: actod.Actor_Behaviour(Bytes_Receiver_Data) {
-		handle_message = proc(data: ^Bytes_Receiver_Data, from: actod.PID, msg: any) {
+		handle_message = proc(
+			data: ^Bytes_Receiver_Data,
+			from: actod.PID,
+			msg: any,
+		) {
 			switch m in msg {
 			case shared.Network_Bytes_Message:
 				if len(m.blob) == data.expected_len &&
@@ -1788,7 +2158,11 @@ test_distributed_byte_slice_messages :: proc(t: ^testing.T) {
 		expected_len      = len(expected_blob),
 		expected_checksum = expected_checksum,
 	}
-	_, ok := actod.spawn("bytes_receiver", receiver_data, Bytes_Receiver_Behaviour)
+	_, ok := actod.spawn(
+		"bytes_receiver",
+		receiver_data,
+		Bytes_Receiver_Behaviour,
+	)
 	expect(t, ok, "Failed to spawn bytes receiver actor")
 
 	node2_desc := os.Process_Desc {
@@ -1814,7 +2188,10 @@ test_distributed_byte_slice_messages :: proc(t: ^testing.T) {
 		_, _ = os.process_wait(remote_process)
 	}
 
-	success := sync.sema_wait_with_timeout(&done, scaled_timeout(5 * time.Second))
+	success := sync.sema_wait_with_timeout(
+		&done,
+		scaled_timeout(5 * time.Second),
+	)
 	expectf(
 		t,
 		success,
@@ -1840,7 +2217,11 @@ Count_Receiver_Data :: struct {
 }
 
 Count_Receiver_Behaviour :: actod.Actor_Behaviour(Count_Receiver_Data) {
-	handle_message = proc(data: ^Count_Receiver_Data, from: actod.PID, msg: any) {
+	handle_message = proc(
+		data: ^Count_Receiver_Data,
+		from: actod.PID,
+		msg: any,
+	) {
 		switch m in msg {
 		case shared.Two_Node_Message:
 			_ = m
@@ -1864,7 +2245,11 @@ test_encrypted_distributed_burst :: proc(t: ^testing.T) {
 		done     = &done,
 		counter  = &received,
 	}
-	_, ok := actod.spawn("secure_receiver", receiver_data, Count_Receiver_Behaviour)
+	_, ok := actod.spawn(
+		"secure_receiver",
+		receiver_data,
+		Count_Receiver_Behaviour,
+	)
 	expect(t, ok, "Failed to spawn receiver actor")
 
 	remote_desc := os.Process_Desc {
@@ -1893,7 +2278,10 @@ test_encrypted_distributed_burst :: proc(t: ^testing.T) {
 		_, _ = os.process_wait(remote_process)
 	}
 
-	success := sync.sema_wait_with_timeout(&done, scaled_timeout(20 * time.Second))
+	success := sync.sema_wait_with_timeout(
+		&done,
+		scaled_timeout(20 * time.Second),
+	)
 	expectf(
 		t,
 		success,
@@ -1928,7 +2316,11 @@ test_encryption_mismatch_rejected :: proc(t: ^testing.T) {
 		expected = 1,
 		done     = &done,
 	}
-	_, ok := actod.spawn("mismatch_receiver", receiver_data, Count_Receiver_Behaviour)
+	_, ok := actod.spawn(
+		"mismatch_receiver",
+		receiver_data,
+		Count_Receiver_Behaviour,
+	)
 	expect(t, ok, "Failed to spawn receiver actor")
 
 	remote_desc := os.Process_Desc {
@@ -1955,7 +2347,10 @@ test_encryption_mismatch_rejected :: proc(t: ^testing.T) {
 		_, _ = os.process_wait(remote_process)
 	}
 
-	success := sync.sema_wait_with_timeout(&done, scaled_timeout(2 * time.Second))
+	success := sync.sema_wait_with_timeout(
+		&done,
+		scaled_timeout(2 * time.Second),
+	)
 	expect(
 		t,
 		!success,
@@ -1971,7 +2366,11 @@ test_udp_send_unreliable :: proc(t: ^testing.T) {
 		expected = expected,
 		done     = &done,
 	}
-	_, ok := actod.spawn("udp_receiver", receiver_data, Count_Receiver_Behaviour)
+	_, ok := actod.spawn(
+		"udp_receiver",
+		receiver_data,
+		Count_Receiver_Behaviour,
+	)
 	expect(t, ok, "Failed to spawn receiver actor")
 
 	remote_desc := os.Process_Desc {
@@ -2001,8 +2400,15 @@ test_udp_send_unreliable :: proc(t: ^testing.T) {
 		_, _ = os.process_wait(remote_process)
 	}
 
-	success := sync.sema_wait_with_timeout(&done, scaled_timeout(15 * time.Second))
-	expect(t, success, "Did not receive enough messages over the encrypted UDP lane")
+	success := sync.sema_wait_with_timeout(
+		&done,
+		scaled_timeout(15 * time.Second),
+	)
+	expect(
+		t,
+		success,
+		"Did not receive enough messages over the encrypted UDP lane",
+	)
 }
 
 test_udp_fallback_to_tcp :: proc(t: ^testing.T) {
@@ -2012,7 +2418,11 @@ test_udp_fallback_to_tcp :: proc(t: ^testing.T) {
 		expected = message_count,
 		done     = &done,
 	}
-	_, ok := actod.spawn("fallback_receiver", receiver_data, Count_Receiver_Behaviour)
+	_, ok := actod.spawn(
+		"fallback_receiver",
+		receiver_data,
+		Count_Receiver_Behaviour,
+	)
 	expect(t, ok, "Failed to spawn receiver actor")
 
 	// This node has no UDP port, so the sender's send_unreliable must fall
@@ -2043,8 +2453,15 @@ test_udp_fallback_to_tcp :: proc(t: ^testing.T) {
 		_, _ = os.process_wait(remote_process)
 	}
 
-	success := sync.sema_wait_with_timeout(&done, scaled_timeout(10 * time.Second))
-	expect(t, success, "send_unreliable must fall back to TCP when the peer has no UDP lane")
+	success := sync.sema_wait_with_timeout(
+		&done,
+		scaled_timeout(10 * time.Second),
+	)
+	expect(
+		t,
+		success,
+		"send_unreliable must fall back to TCP when the peer has no UDP lane",
+	)
 }
 
 test_remote_spawn_parent_link :: proc(t: ^testing.T) {
@@ -2059,7 +2476,11 @@ test_remote_spawn_parent_link :: proc(t: ^testing.T) {
 	}
 
 	parent_behaviour := actod.Actor_Behaviour(Remote_Parent_Data) {
-		handle_message = proc(data: ^Remote_Parent_Data, from: actod.PID, msg: any) {
+		handle_message = proc(
+			data: ^Remote_Parent_Data,
+			from: actod.PID,
+			msg: any,
+		) {
 			switch m in msg {
 			case string:
 				if m == "go" {
@@ -2094,7 +2515,10 @@ test_remote_spawn_parent_link :: proc(t: ^testing.T) {
 	)
 	expect(t, parent_ok, "Should spawn the local parent")
 
-	remote_process, start_ok := start_supervision_server(test_base_port + 1, test_base_port)
+	remote_process, start_ok := start_supervision_server(
+		test_base_port + 1,
+		test_base_port,
+	)
 	if !start_ok {
 		expect(t, false, "Failed to start the supervision server")
 		return
@@ -2110,25 +2534,45 @@ test_remote_spawn_parent_link :: proc(t: ^testing.T) {
 		address = net.IP4_Loopback,
 		port    = test_base_port + 1,
 	}
-	_, reg_ok := actod.register_node("SupervisionNode", remote_addr, .TCP_Custom_Protocol)
+	_, reg_ok := actod.register_node(
+		"SupervisionNode",
+		remote_addr,
+		.TCP_Custom_Protocol,
+	)
 	expect(t, reg_ok, "Failed to register remote node")
 
 	time.sleep(300 * time.Millisecond)
 
 	_ = actod.send_message(parent_pid, "go")
 
-	got_msg := sync.sema_wait_with_timeout(&child_msg, scaled_timeout(5 * time.Second))
-	expect(t, got_msg, "The remote child's send_message_to_parent must reach the local parent")
+	got_msg := sync.sema_wait_with_timeout(
+		&child_msg,
+		scaled_timeout(5 * time.Second),
+	)
+	expect(
+		t,
+		got_msg,
+		"The remote child's send_message_to_parent must reach the local parent",
+	)
 
-	got_term := sync.sema_wait_with_timeout(&child_gone, scaled_timeout(5 * time.Second))
-	expect(t, got_term, "on_child_terminated must fire when the remote child self-terminates")
+	got_term := sync.sema_wait_with_timeout(
+		&child_gone,
+		scaled_timeout(5 * time.Second),
+	)
+	expect(
+		t,
+		got_term,
+		"on_child_terminated must fire when the remote child self-terminates",
+	)
 
 	_ = actod.terminate_actor(parent_pid)
 	time.sleep(100 * time.Millisecond)
 }
 
 test_pubsub_subscribe_before_connect :: proc(t: ^testing.T) {
-	publisher_type, _ := actod.register_actor_type("pubsub_broadcast_publisher")
+	publisher_type, _ := actod.register_actor_type(
+		"pubsub_broadcast_publisher",
+	)
 	got_broadcast := sync.Sema{}
 
 	Late_Sub_Data :: struct {
@@ -2140,7 +2584,11 @@ test_pubsub_subscribe_before_connect :: proc(t: ^testing.T) {
 		init = proc(data: ^Late_Sub_Data) {
 			_, _ = actod.subscribe_type(data.publisher_type)
 		},
-		handle_message = proc(data: ^Late_Sub_Data, from: actod.PID, msg: any) {
+		handle_message = proc(
+			data: ^Late_Sub_Data,
+			from: actod.PID,
+			msg: any,
+		) {
 			switch _ in msg {
 			case shared.Pubsub_Broadcast_Msg:
 				sync.sema_post(data.got_broadcast)
@@ -2150,7 +2598,10 @@ test_pubsub_subscribe_before_connect :: proc(t: ^testing.T) {
 
 	sub_pid, sub_ok := actod.spawn(
 		"late_subscriber",
-		Late_Sub_Data{got_broadcast = &got_broadcast, publisher_type = publisher_type},
+		Late_Sub_Data {
+			got_broadcast = &got_broadcast,
+			publisher_type = publisher_type,
+		},
 		sub_behaviour,
 	)
 	expect(t, sub_ok, "Should spawn the subscriber")
@@ -2180,7 +2631,10 @@ test_pubsub_subscribe_before_connect :: proc(t: ^testing.T) {
 		_, _ = os.process_wait(remote_process)
 	}
 
-	delivered := sync.sema_wait_with_timeout(&got_broadcast, scaled_timeout(8 * time.Second))
+	delivered := sync.sema_wait_with_timeout(
+		&got_broadcast,
+		scaled_timeout(8 * time.Second),
+	)
 	expect(
 		t,
 		delivered,
@@ -2189,4 +2643,92 @@ test_pubsub_subscribe_before_connect :: proc(t: ^testing.T) {
 
 	_ = actod.terminate_actor(sub_pid)
 	time.sleep(100 * time.Millisecond)
+}
+
+Remote_Child_Probe :: struct {
+	parent: actod.PID,
+	pid:    actod.PID,
+	index:  int,
+}
+
+remote_child_listed :: proc(state: rawptr) -> bool {
+	probe := cast(^Remote_Child_Probe)state
+	children := actod.get_children(probe.parent)
+	defer delete(children)
+	for child, idx in children {
+		if actod.is_local_pid(child) do continue
+		probe.pid = child
+		probe.index = idx
+		return true
+	}
+	return false
+}
+
+test_node_remote_child_restart :: proc(t: ^testing.T) {
+	_ = actod.register_spawn_func(
+		"supervision_worker",
+		local_supervision_worker_stub,
+	)
+
+	g_supervision_target_node = "SupervisionNode"
+	sync.atomic_store(&g_remote_child_counter, 0)
+
+	remote_process, start_ok := start_supervision_server(
+		test_base_port + 1,
+		test_base_port,
+	)
+	expect(t, start_ok, "Failed to start supervision server")
+	defer {
+		_ = os.process_kill(remote_process)
+		_, _ = os.process_wait(remote_process)
+	}
+
+	time.sleep(200 * time.Millisecond)
+
+	remote_addr := net.Endpoint {
+		address = net.IP4_Loopback,
+		port    = test_base_port + 1,
+	}
+	_, reg_ok := actod.register_node(
+		"SupervisionNode",
+		remote_addr,
+		.TCP_Custom_Protocol,
+	)
+	expect(t, reg_ok, "Failed to register remote node")
+
+	time.sleep(300 * time.Millisecond)
+
+	node_pid := actod.get_local_node_pid()
+	expect(
+		t,
+		actod.add_child(node_pid, create_remote_crash_child()),
+		"Should add a remote child to the node",
+	)
+
+	probe := Remote_Child_Probe {
+		parent = node_pid,
+	}
+	if !expect(t, poll_until(remote_child_listed, &probe, 2 * time.Second), "The node should list its remote child") do return
+	child_pid := probe.pid
+	child_index := probe.index
+
+	time.sleep(200 * time.Millisecond)
+	crash_cmd := shared.Supervision_Crash_Command {
+		reason = .INTERNAL_ERROR,
+	}
+	err := actod.send_message(child_pid, crash_cmd)
+	expect(t, err == .OK, "Should send crash to remote child")
+
+	new_pid, changed := wait_for_child_pid_change(
+		node_pid,
+		child_pid,
+		child_index,
+		5000,
+	)
+	expect(t, changed, "The node should restart its remote child")
+	expect(
+		t,
+		!actod.is_local_pid(new_pid),
+		"Restarted child should still be remote",
+	)
 }

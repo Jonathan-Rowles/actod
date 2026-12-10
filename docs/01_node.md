@@ -71,6 +71,8 @@ act.make_node_config(
 
 The `actor_config` set on the node becomes the default for every actor. Individual actors override it by passing their own config to `spawn`.
 
+The node supervises its declared children `ONE_FOR_ONE`, whatever strategy the shared `actor_config` names (that value still becomes the default for every other supervisor). When a node child exhausts its restarts the node has nobody to escalate to, so it shuts itself down: the `await_signal` wait returns, a `blocking_child` is sent `Terminate` so `node_init` returns, and a host that drives its own loop can poll `shutdown_requested()`.
+
 ## Worker Pool
 
 Workers are OS threads that run actor coroutines cooperatively. Each worker has:

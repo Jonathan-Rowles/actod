@@ -4,12 +4,62 @@ import "../../test_harness/ti"
 _ :: ti
 import "../pkgs/coro"
 import "base:intrinsics"
+import "base:runtime"
 import "core:log"
 import "core:mem"
 _ :: mem
+import "../pkgs/threads_act"
 import "core:strings"
 import "core:sync"
-import "../pkgs/threads_act"
+
+@(private)
+reject_idle_hooks_on_pooled_actor :: proc(
+	name: string,
+	behaviour: Actor_Behaviour($T),
+	opts: Actor_Config,
+	loc: runtime.Source_Code_Location,
+) {
+	if behaviour.on_idle == nil && behaviour.on_wake == nil do return
+	if opts.use_dedicated_os_thread || spawning_blocking_child do return
+	panic_at(
+		loc,
+		"spawn('%s'): Actor_Behaviour(%v) sets on_idle or on_wake, which only run on a dedicated OS thread. Set use_dedicated_os_thread = true in its config, or drop the hooks",
+		name,
+		typeid_of(T),
+	)
+}
+
+@(private)
+register_child_on_own_thread :: proc(parent_pid: PID, child_pid: PID) {
+	parent_ptr := get(&NODE.actor_registry, parent_pid)
+	if parent_ptr == nil do return
+	parent := cast(^Actor(int))parent_ptr
+	sync.mutex_lock(&parent.children_lock)
+	defer sync.mutex_unlock(&parent.children_lock)
+	if parent.children == nil do parent.children = make([dynamic]PID, parent.allocator)
+	append(&parent.children, child_pid)
+}
+
+@(private)
+signal_child_spawned :: proc(parent_pid: PID, child_pid: PID) {
+	reclaim_pin()
+	defer reclaim_unpin()
+
+	parent_ptr := get(&NODE.actor_registry, parent_pid)
+	if parent_ptr == nil do return
+	parent := cast(^Actor(int))parent_ptr
+	if sync.atomic_load(&parent.stopped_closed) do return
+
+	signal := new(Spawn_Signal, actor_system_allocator)
+	signal.pid = child_pid
+	push_spawn_signal(parent, signal)
+
+	if sync.atomic_load(&parent.stopped_closed) {
+		free_spawn_signals(parent)
+		return
+	}
+	wake_actor(parent)
+}
 
 @(private)
 spawn_fail :: proc(actor: ^Actor($T), pid: PID) {
@@ -35,7 +85,15 @@ spawn_default :: proc(
 	PID,
 	bool,
 ) {
-	return spawn_impl(name, data, behaviour, DEFAULT_MAIL_BOX_SIZE, opts, parent_pid, loc)
+	return spawn_impl(
+		name,
+		data,
+		behaviour,
+		DEFAULT_MAIL_BOX_SIZE,
+		opts,
+		parent_pid,
+		loc,
+	)
 }
 
 @(require_results)
@@ -50,8 +108,19 @@ spawn_sized :: proc(
 ) -> (
 	PID,
 	bool,
-) where MAILBOX_SIZE > 0, (MAILBOX_SIZE & (MAILBOX_SIZE - 1)) == 0 {
-	return spawn_impl(name, data, behaviour, MAILBOX_SIZE, opts, parent_pid, loc)
+) where MAILBOX_SIZE >
+	0,
+	(MAILBOX_SIZE & (MAILBOX_SIZE - 1)) ==
+	0 {
+	return spawn_impl(
+		name,
+		data,
+		behaviour,
+		MAILBOX_SIZE,
+		opts,
+		parent_pid,
+		loc,
+	)
 }
 
 @(private)
@@ -71,7 +140,12 @@ spawn_alloc_actor :: proc(
 	actor = new(Actor(T), actor_system_allocator)
 
 	if actor.state != .ZERO {
-		panic_at(loc, "spawn('%s'): allocator returned non-zeroed memory for Actor(%v)", name, typeid_of(T))
+		panic_at(
+			loc,
+			"spawn('%s'): allocator returned non-zeroed memory for Actor(%v)",
+			name,
+			typeid_of(T),
+		)
 	}
 
 	arena_fresh, arena_ok := actor_arena_acquire(
@@ -123,7 +197,12 @@ spawn_alloc_actor :: proc(
 
 	actor.opts = opts
 	if opts.children != nil {
-		actor.opts.children = make([dynamic]SPAWN, 0, len(opts.children), actor.allocator)
+		actor.opts.children = make(
+			[dynamic]SPAWN,
+			0,
+			len(opts.children),
+			actor.allocator,
+		)
 		for child in opts.children {
 			append(&actor.opts.children, child)
 		}
@@ -204,10 +283,25 @@ spawn_alloc_actor :: proc(
 		mem.slice_data_cast([]Entry(Message), system_raw),
 		entries_zeroed = arena_fresh,
 	)
-	mpsc_init_external(&actor.mailbox, mailbox_entries, entries_zeroed = arena_fresh)
-	pool_init(&actor.pool, actor.allocator, actor.opts.page_size, pool_max_pages(mailbox_size))
+	mpsc_init_external(
+		&actor.mailbox,
+		mailbox_entries,
+		entries_zeroed = arena_fresh,
+	)
+	pool_init(
+		&actor.pool,
+		actor.allocator,
+		actor.opts.page_size,
+		pool_max_pages(mailbox_size),
+	)
 
-	pid, ok = add(&NODE.actor_registry, rawptr(actor), name, behaviour.actor_type, loc)
+	pid, ok = add(
+		&NODE.actor_registry,
+		rawptr(actor),
+		name,
+		behaviour.actor_type,
+		loc,
+	)
 	if !ok {
 		log.errorf(
 			"spawn('%s') failed: actor registry is full (%d live actors). Raise actor_registry_size in make_node_config()",
@@ -245,7 +339,11 @@ spawn_impl :: proc(
 	}
 
 	if !NODE.started {
-		panic_at(loc, "spawn('%s'): node_init() must be called before spawning any actor", name)
+		panic_at(
+			loc,
+			"spawn('%s'): node_init() must be called before spawning any actor",
+			name,
+		)
 	}
 
 	if behaviour.handle_message == nil {
@@ -257,28 +355,30 @@ spawn_impl :: proc(
 		)
 	}
 
-	actor, pid, allocated := spawn_alloc_actor(name, data, behaviour, mailbox_size, opts, parent_pid, loc)
+	reject_idle_hooks_on_pooled_actor(name, behaviour, opts, loc)
+
+	actor, pid, allocated := spawn_alloc_actor(
+		name,
+		data,
+		behaviour,
+		mailbox_size,
+		opts,
+		parent_pid,
+		loc,
+	)
 	if !allocated {
 		spawn_fail(actor, 0)
 		return 0, false
 	}
 	context.allocator = actor.allocator
+	when T == Node_Actor_Data do NODE.pid = pid
 
 	if parent_pid > 0 && is_local_pid(parent_pid) {
-		parent_ptr := get(&NODE.actor_registry, parent_pid)
-		if parent_ptr != nil {
-			parent_actor := cast(^Actor(int))parent_ptr
-			if parent_actor.children == nil {
-				parent_actor.children = make([dynamic]PID, parent_actor.allocator)
-			}
-			append(&parent_actor.children, pid)
-			parent_actor.child_restarts[pid] = Restart_Info {
-				count         = 0,
-				first_restart = now(),
-				last_restart  = now(),
-				child_index   = len(parent_actor.children) - 1,
-				node_id       = 0,
-			}
+		if current_actor_context != nil &&
+		   current_actor_context.pid == parent_pid {
+			register_child_on_own_thread(parent_pid, pid)
+		} else {
+			signal_child_spawned(parent_pid, pid)
 		}
 	}
 
@@ -294,6 +394,7 @@ spawn_impl :: proc(
 			)
 		}
 		actor.blocking = true
+		NODE.blocking_child_pid = actor.pid
 		actor.opts.use_dedicated_os_thread = true
 		actor.pool_handle = nil
 		spawning_blocking_child = false
@@ -314,9 +415,13 @@ spawn_impl :: proc(
 		}
 	} else {
 		actor.pool_handle = nil
-		actor.thread = threads_act.make_thread_with_stack_size(actor, proc(actor_ptr: rawptr) {
+		actor.thread = threads_act.make_thread_with_stack_size(
+			actor,
+			proc(actor_ptr: rawptr) {
 				actor_loop(cast(^Actor(T))actor_ptr)
-			}, uint(actor.opts.stack_size_dedicated_os_thread))
+			},
+			uint(actor.opts.stack_size_dedicated_os_thread),
+		)
 		if actor.thread == nil {
 			log.errorf(
 				"spawn('%s') failed: could not create a dedicated OS thread with a %d B stack (PID %v)",
@@ -338,7 +443,12 @@ spawn_impl :: proc(
 }
 
 @(private)
-spawn_schedule_pooled :: proc(actor: ^Actor($T), name: string, pid: PID, loc := #caller_location) -> bool {
+spawn_schedule_pooled :: proc(
+	actor: ^Actor($T),
+	name: string,
+	pid: PID,
+	loc := #caller_location,
+) -> bool {
 	handle := actor.pool_handle
 	if handle == nil do handle = new(Pooled_Actor_Handle, actor.allocator)
 	handle.actor_ptr = actor
@@ -384,14 +494,16 @@ spawn_schedule_pooled :: proc(actor: ^Actor($T), name: string, pid: PID, loc := 
 			)
 		}
 		idx = actor.opts.home_worker
-	} else if affinity_pid, affinity_ok := resolve_actor_ref(actor.opts.affinity);
-	   affinity_ok {
+	} else if affinity_pid, affinity_ok := resolve_actor_ref(
+		actor.opts.affinity,
+	); affinity_ok {
 		affinity_actor := get(&NODE.actor_registry, affinity_pid)
 		if affinity_actor != nil {
 			affinity_handle := (cast(^Actor(int))affinity_actor).pool_handle
 			if affinity_handle != nil && affinity_handle.home_worker != nil {
 				for i in 0 ..< NODE.worker_pool.worker_count {
-					if &NODE.worker_pool.workers[i] == affinity_handle.home_worker {
+					if &NODE.worker_pool.workers[i] ==
+					   affinity_handle.home_worker {
 						idx = i
 						break
 					}
@@ -400,11 +512,15 @@ spawn_schedule_pooled :: proc(actor: ^Actor($T), name: string, pid: PID, loc := 
 		}
 	}
 	if idx < 0 {
-		idx = sync.atomic_add(&NODE.worker_pool.next_worker, 1) % NODE.worker_pool.worker_count
+		idx =
+			sync.atomic_add(&NODE.worker_pool.next_worker, 1) %
+			NODE.worker_pool.worker_count
 		if current_worker != nil &&
 		   &NODE.worker_pool.workers[idx] == current_worker &&
 		   NODE.worker_pool.worker_count > 1 {
-			idx = sync.atomic_add(&NODE.worker_pool.next_worker, 1) % NODE.worker_pool.worker_count
+			idx =
+				sync.atomic_add(&NODE.worker_pool.next_worker, 1) %
+				NODE.worker_pool.worker_count
 		}
 	}
 	handle.home_worker = &NODE.worker_pool.workers[idx]
@@ -464,7 +580,15 @@ spawn_child_default :: proc(
 		)
 	}
 	self_pid := get_self_pid()
-	return spawn_impl(name, data, behaviour, DEFAULT_MAIL_BOX_SIZE, opts, self_pid, loc)
+	return spawn_impl(
+		name,
+		data,
+		behaviour,
+		DEFAULT_MAIL_BOX_SIZE,
+		opts,
+		self_pid,
+		loc,
+	)
 }
 
 @(require_results)
@@ -478,7 +602,10 @@ spawn_child_sized :: proc(
 ) -> (
 	PID,
 	bool,
-) where MAILBOX_SIZE > 0, (MAILBOX_SIZE & (MAILBOX_SIZE - 1)) == 0 {
+) where MAILBOX_SIZE >
+	0,
+	(MAILBOX_SIZE & (MAILBOX_SIZE - 1)) ==
+	0 {
 	when ODIN_TEST {
 		if pid, ok := ti.intercept_spawn_child(name, T); ok do return PID(pid), true
 	}

@@ -31,7 +31,11 @@ crash_test_init :: proc(data: ^Crash_Test_Data) {
 	}
 }
 
-crash_test_handle_message :: proc(data: ^Crash_Test_Data, from: actod.PID, msg: any) {
+crash_test_handle_message :: proc(
+	data: ^Crash_Test_Data,
+	from: actod.PID,
+	msg: any,
+) {
 	data.message_count += 1
 
 	switch m in msg {
@@ -88,7 +92,11 @@ g_stops_observed: u64
 @(private = "file")
 g_last_stop_reason: i32
 
-supervisor_test_handle_message :: proc(data: ^Supervisor_Test_Data, from: actod.PID, msg: any) {
+supervisor_test_handle_message :: proc(
+	data: ^Supervisor_Test_Data,
+	from: actod.PID,
+	msg: any,
+) {
 	switch m in msg {
 	case actod.Actor_Stopped:
 		data.restarts_seen += 1
@@ -157,7 +165,10 @@ child_pid_changed :: proc(state: rawptr) -> bool {
 	return false
 }
 
-wait_for_condition :: proc(condition: proc() -> bool, timeout_ms: int) -> bool {
+wait_for_condition :: proc(
+	condition: proc() -> bool,
+	timeout_ms: int,
+) -> bool {
 	held := condition
 	return poll_until(
 		plain_condition_holds,
@@ -168,18 +179,41 @@ wait_for_condition :: proc(condition: proc() -> bool, timeout_ms: int) -> bool {
 }
 
 wait_for_actor_state :: proc(pid: actod.PID, timeout_ms: int) -> bool {
-	probe := Registry_Probe{pid = pid}
-	return poll_until(actor_state_present, &probe, time.Duration(timeout_ms) * time.Millisecond)
+	probe := Registry_Probe {
+		pid = pid,
+	}
+	return poll_until(
+		actor_state_present,
+		&probe,
+		time.Duration(timeout_ms) * time.Millisecond,
+	)
 }
 
-wait_for_child_count :: proc(parent: actod.PID, expected: int, timeout_ms: int) -> bool {
-	probe := Child_Count_Probe{parent = parent, expected = expected}
-	return poll_until(child_count_matches, &probe, time.Duration(timeout_ms) * time.Millisecond)
+wait_for_child_count :: proc(
+	parent: actod.PID,
+	expected: int,
+	timeout_ms: int,
+) -> bool {
+	probe := Child_Count_Probe {
+		parent   = parent,
+		expected = expected,
+	}
+	return poll_until(
+		child_count_matches,
+		&probe,
+		time.Duration(timeout_ms) * time.Millisecond,
+	)
 }
 
 wait_for_actor_invalid :: proc(pid: actod.PID, timeout_ms: int) -> bool {
-	probe := Registry_Probe{pid = pid}
-	return poll_until(actor_gone, &probe, time.Duration(timeout_ms) * time.Millisecond)
+	probe := Registry_Probe {
+		pid = pid,
+	}
+	return poll_until(
+		actor_gone,
+		&probe,
+		time.Duration(timeout_ms) * time.Millisecond,
+	)
 }
 
 wait_for_child_pid_change :: proc(
@@ -191,8 +225,16 @@ wait_for_child_pid_change :: proc(
 	new_pid: actod.PID,
 	success: bool,
 ) {
-	probe := Child_Change_Probe{parent = parent, old_pid = old_pid, index = index}
-	changed := poll_until(child_pid_changed, &probe, time.Duration(timeout_ms) * time.Millisecond)
+	probe := Child_Change_Probe {
+		parent  = parent,
+		old_pid = old_pid,
+		index   = index,
+	}
+	changed := poll_until(
+		child_pid_changed,
+		&probe,
+		time.Duration(timeout_ms) * time.Millisecond,
+	)
 	if changed do return probe.new_pid, true
 	return 0, false
 }
@@ -206,7 +248,9 @@ verify_child_count :: proc(t: ^testing.T, parent: actod.PID, expected: int) {
 create_crash_child :: proc(parent: actod.PID) -> actod.SPAWN {
 	return proc(_name: string, _parent_pid: actod.PID) -> (actod.PID, bool) {
 			data := Crash_Test_Data {
-				id           = int(sync.atomic_add(&global_test_state.actors_spawned, 1)),
+				id           = int(
+					sync.atomic_add(&global_test_state.actors_spawned, 1),
+				),
 				crash_on_msg = "crash",
 				crash_reason = .INTERNAL_ERROR,
 			}
@@ -219,16 +263,39 @@ create_crash_child :: proc(parent: actod.PID) -> actod.SPAWN {
 		}
 }
 
+create_temporary_crash_child :: proc(parent: actod.PID) -> actod.SPAWN {
+	return proc(_name: string, _parent_pid: actod.PID) -> (actod.PID, bool) {
+			data := Crash_Test_Data {
+				id           = int(
+					sync.atomic_add(&global_test_state.actors_spawned, 1),
+				),
+				crash_on_msg = "crash",
+				crash_reason = .INTERNAL_ERROR,
+			}
+			return actod.spawn_child(
+				fmt.tprintf("crash-child-%d", data.id),
+				data,
+				Crash_Test_Behaviour,
+				actod.make_actor_config(restart_policy = .TEMPORARY),
+			)
+		}
+}
+
 Spawn_Config :: struct {
 	crash_reason: actod.Termination_Reason,
 }
 
-make_terminating_child_spawner :: proc(reason: actod.Termination_Reason) -> actod.SPAWN {
+make_terminating_child_spawner :: proc(
+	reason: actod.Termination_Reason,
+) -> actod.SPAWN {
 	#partial switch reason {
 	case .NORMAL:
-		return proc(_name: string, _parent_pid: actod.PID) -> (actod.PID, bool) {
+		return(
+			proc(_name: string, _parent_pid: actod.PID) -> (actod.PID, bool) {
 				data := Crash_Test_Data {
-					id           = int(sync.atomic_add(&global_test_state.actors_spawned, 1)),
+					id           = int(
+						sync.atomic_add(&global_test_state.actors_spawned, 1),
+					),
 					crash_on_msg = "terminate_self",
 					crash_reason = .NORMAL,
 				}
@@ -236,13 +303,17 @@ make_terminating_child_spawner :: proc(reason: actod.Termination_Reason) -> acto
 					fmt.tprintf("self-term-child-%d", data.id),
 					data,
 					Crash_Test_Behaviour,
-					actod.make_actor_config(),
+					actod.make_actor_config(restart_policy = .TEMPORARY),
 				)
-			}
+			} \
+		)
 	case .INTERNAL_ERROR:
-		return proc(_name: string, _parent_pid: actod.PID) -> (actod.PID, bool) {
+		return(
+			proc(_name: string, _parent_pid: actod.PID) -> (actod.PID, bool) {
 				data := Crash_Test_Data {
-					id           = int(sync.atomic_add(&global_test_state.actors_spawned, 1)),
+					id           = int(
+						sync.atomic_add(&global_test_state.actors_spawned, 1),
+					),
 					crash_on_msg = "terminate_self",
 					crash_reason = .INTERNAL_ERROR,
 				}
@@ -250,13 +321,17 @@ make_terminating_child_spawner :: proc(reason: actod.Termination_Reason) -> acto
 					fmt.tprintf("self-term-child-%d", data.id),
 					data,
 					Crash_Test_Behaviour,
-					actod.make_actor_config(),
+					actod.make_actor_config(restart_policy = .TEMPORARY),
 				)
-			}
+			} \
+		)
 	case .ABNORMAL:
-		return proc(_name: string, _parent_pid: actod.PID) -> (actod.PID, bool) {
+		return(
+			proc(_name: string, _parent_pid: actod.PID) -> (actod.PID, bool) {
 				data := Crash_Test_Data {
-					id           = int(sync.atomic_add(&global_test_state.actors_spawned, 1)),
+					id           = int(
+						sync.atomic_add(&global_test_state.actors_spawned, 1),
+					),
 					crash_on_msg = "terminate_self",
 					crash_reason = .ABNORMAL,
 				}
@@ -264,9 +339,10 @@ make_terminating_child_spawner :: proc(reason: actod.Termination_Reason) -> acto
 					fmt.tprintf("self-term-child-%d", data.id),
 					data,
 					Crash_Test_Behaviour,
-					actod.make_actor_config(),
+					actod.make_actor_config(restart_policy = .TEMPORARY),
 				)
-			}
+			} \
+		)
 	case:
 		panic("Unhandled termination reason")
 	}
@@ -299,7 +375,11 @@ test_supervisor_child_lifecycle :: proc(t: ^testing.T) {
 	)
 	expect(t, ok, "Failed to spawn supervisor")
 
-	expect(t, wait_for_child_count(supervisor_pid, 3, 500), "Children should be spawned")
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 3, 500),
+		"Children should be spawned",
+	)
 
 	verify_child_count(t, supervisor_pid, 3)
 
@@ -316,7 +396,12 @@ test_supervisor_child_lifecycle :: proc(t: ^testing.T) {
 		err := actod.send_message(old_child, "crash")
 		expect(t, err == .OK, "Failed to send crash message")
 
-		new_pid, success := wait_for_child_pid_change(supervisor_pid, old_child, 0, 500)
+		new_pid, success := wait_for_child_pid_change(
+			supervisor_pid,
+			old_child,
+			0,
+			500,
+		)
 		expect(t, success, "Child should have restarted with new PID")
 
 		new_children := actod.get_children(supervisor_pid)
@@ -332,7 +417,11 @@ test_supervisor_child_lifecycle :: proc(t: ^testing.T) {
 			}
 		}
 		expect(t, !found_old, "Old child PID should not exist")
-		expect(t, new_pid != old_child, "Child should have new PID after restart")
+		expect(
+			t,
+			new_pid != old_child,
+			"Child should have new PID after restart",
+		)
 	}
 
 	_ = actod.send_message(supervisor_pid, actod.Terminate{reason = .NORMAL})
@@ -364,7 +453,11 @@ test_one_for_one_strategy :: proc(t: ^testing.T) {
 	)
 	expect(t, ok, "Failed to spawn supervisor")
 
-	expect(t, wait_for_child_count(supervisor_pid, 3, 500), "Children should be spawned")
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 3, 500),
+		"Children should be spawned",
+	)
 
 	initial_children := actod.get_children(supervisor_pid)
 	defer delete(initial_children)
@@ -375,7 +468,12 @@ test_one_for_one_strategy :: proc(t: ^testing.T) {
 		err := actod.send_message(old_middle, "crash")
 		expect(t, err == .OK, "Failed to crash child")
 
-		new_middle, success := wait_for_child_pid_change(supervisor_pid, old_middle, 1, 500)
+		new_middle, success := wait_for_child_pid_change(
+			supervisor_pid,
+			old_middle,
+			1,
+			500,
+		)
 		expect(t, success, "Middle child should restart")
 
 		new_children := actod.get_children(supervisor_pid)
@@ -416,7 +514,11 @@ test_one_for_all_strategy :: proc(t: ^testing.T) {
 	)
 	expect(t, ok, "Failed to spawn supervisor")
 
-	expect(t, wait_for_child_count(supervisor_pid, 3, 500), "Children should be spawned")
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 3, 500),
+		"Children should be spawned",
+	)
 
 	initial_children := actod.get_children(supervisor_pid)
 	defer delete(initial_children)
@@ -470,7 +572,11 @@ test_rest_for_one_strategy :: proc(t: ^testing.T) {
 	)
 	expect(t, ok, "Failed to spawn supervisor")
 
-	expect(t, wait_for_child_count(supervisor_pid, 5, 500), "Children should be spawned")
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 5, 500),
+		"Children should be spawned",
+	)
 
 	initial_children := actod.get_children(supervisor_pid)
 	defer delete(initial_children)
@@ -527,14 +633,24 @@ test_restart_limit_within_window :: proc(t: ^testing.T) {
 
 	time.sleep(100 * time.Millisecond)
 
-	expect(t, wait_for_child_count(supervisor_pid, 1, 500), "Child should be spawned")
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 1, 500),
+		"Child should be spawned",
+	)
 
 	for i in 0 ..< 4 {
 		children := actod.get_children(supervisor_pid)
 		defer delete(children)
 
 		child_expected := i < 3
-		if child_expected && !expectf(t, len(children) > 0, "child missing before crash %d", i + 1) {
+		if child_expected &&
+		   !expectf(
+				   t,
+				   len(children) > 0,
+				   "child missing before crash %d",
+				   i + 1,
+			   ) {
 			break
 		}
 		if len(children) > 0 {
@@ -601,13 +717,22 @@ test_restart_limit_window_reset :: proc(t: ^testing.T) {
 	)
 	expect(t, ok, "Failed to spawn supervisor")
 
-	expect(t, wait_for_child_count(supervisor_pid, 1, 500), "Child should be spawned")
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 1, 500),
+		"Child should be spawned",
+	)
 
 	for i in 0 ..< 2 {
 		children := actod.get_children(supervisor_pid)
 		defer delete(children)
 
-		if !expectf(t, len(children) > 0, "child missing before crash %d", i + 1) {
+		if !expectf(
+			t,
+			len(children) > 0,
+			"child missing before crash %d",
+			i + 1,
+		) {
 			break
 		}
 		if len(children) > 0 {
@@ -672,9 +797,17 @@ test_permanent_restart_policy :: proc(t: ^testing.T) {
 	)
 	expect(t, ok, "Failed to spawn supervisor")
 
-	expect(t, wait_for_child_count(supervisor_pid, 1, 500), "Child should be spawned")
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 1, 500),
+		"Child should be spawned",
+	)
 
-	test_reasons := []actod.Termination_Reason{.NORMAL, .ABNORMAL, .INTERNAL_ERROR}
+	test_reasons := []actod.Termination_Reason {
+		.NORMAL,
+		.ABNORMAL,
+		.INTERNAL_ERROR,
+	}
 
 	for reason in test_reasons {
 		children := actod.get_children(supervisor_pid)
@@ -682,11 +815,23 @@ test_permanent_restart_policy :: proc(t: ^testing.T) {
 
 		if len(children) > 0 {
 			old_child := children[0]
-			err := actod.send_message(old_child, actod.Terminate{reason = reason})
+			err := actod.send_message(
+				old_child,
+				actod.Terminate{reason = reason},
+			)
 			expect(t, err == .OK, "Failed to terminate child")
 
-			_, success := wait_for_child_pid_change(supervisor_pid, old_child, 0, 500)
-			expect(t, success, fmt.tprintf("Child should restart for reason %v", reason))
+			_, success := wait_for_child_pid_change(
+				supervisor_pid,
+				old_child,
+				0,
+				500,
+			)
+			expect(
+				t,
+				success,
+				fmt.tprintf("Child should restart for reason %v", reason),
+			)
 
 			new_children := actod.get_children(supervisor_pid)
 			defer delete(new_children)
@@ -701,9 +846,12 @@ test_transient_restart_policy :: proc(t: ^testing.T) {
 	reset_test_state()
 
 	create_transient_child := proc(parent: actod.PID) -> actod.SPAWN {
-		return proc(_name: string, _parent_pid: actod.PID) -> (actod.PID, bool) {
+		return(
+			proc(_name: string, _parent_pid: actod.PID) -> (actod.PID, bool) {
 				data := Crash_Test_Data {
-					id = int(sync.atomic_add(&global_test_state.actors_spawned, 1)),
+					id = int(
+						sync.atomic_add(&global_test_state.actors_spawned, 1),
+					),
 				}
 				return actod.spawn_child(
 					fmt.tprintf("transient-child-%d", data.id),
@@ -711,7 +859,8 @@ test_transient_restart_policy :: proc(t: ^testing.T) {
 					Crash_Test_Behaviour,
 					actod.make_actor_config(restart_policy = .TRANSIENT),
 				)
-			}
+			} \
+		)
 	}
 
 	child_spawns: [dynamic]actod.SPAWN
@@ -734,7 +883,11 @@ test_transient_restart_policy :: proc(t: ^testing.T) {
 	)
 	expect(t, ok, "Failed to spawn supervisor")
 
-	expect(t, wait_for_child_count(supervisor_pid, 1, 500), "Child should be spawned")
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 1, 500),
+		"Child should be spawned",
+	)
 
 	children := actod.get_children(supervisor_pid)
 	defer delete(children)
@@ -745,11 +898,19 @@ test_transient_restart_policy :: proc(t: ^testing.T) {
 		expect(t, err == .OK, "Failed to terminate normally")
 
 		no_child := wait_for_child_count(supervisor_pid, 0, 300)
-		expect(t, no_child, "TRANSIENT child should NOT restart on NORMAL termination")
+		expect(
+			t,
+			no_child,
+			"TRANSIENT child should NOT restart on NORMAL termination",
+		)
 	}
 
 	_ = actod.add_child(supervisor_pid, create_transient_child(0))
-	expect(t, wait_for_child_count(supervisor_pid, 1, 500), "New child should be added")
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 1, 500),
+		"New child should be added",
+	)
 
 	children2 := actod.get_children(supervisor_pid)
 	defer delete(children2)
@@ -763,8 +924,17 @@ test_transient_restart_policy :: proc(t: ^testing.T) {
 		_ = actod.send_message(old_child, msg)
 		_ = actod.send_message(old_child, actod.Terminate{reason = .ABNORMAL})
 
-		_, success := wait_for_child_pid_change(supervisor_pid, old_child, 0, 500)
-		expect(t, success, "TRANSIENT child should restart on ABNORMAL termination")
+		_, success := wait_for_child_pid_change(
+			supervisor_pid,
+			old_child,
+			0,
+			500,
+		)
+		expect(
+			t,
+			success,
+			"TRANSIENT child should restart on ABNORMAL termination",
+		)
 
 		new_children := actod.get_children(supervisor_pid)
 		defer delete(new_children)
@@ -911,7 +1081,10 @@ test_adopt_existing_actor :: proc(t: ^testing.T) {
 		"adopt-supervisor",
 		supervisor_data,
 		Supervisor_Test_Behaviour,
-		actod.make_actor_config(supervision_strategy = .ONE_FOR_ONE, restart_policy = .PERMANENT),
+		actod.make_actor_config(
+			supervision_strategy = .ONE_FOR_ONE,
+			restart_policy = .PERMANENT,
+		),
 	)
 	expect(t, ok, "Failed to spawn supervisor")
 
@@ -931,7 +1104,13 @@ test_adopt_existing_actor :: proc(t: ^testing.T) {
 
 	time.sleep(50 * time.Millisecond)
 
-	orphan_spawn := proc(_name: string, _parent_pid: actod.PID) -> (actod.PID, bool) {
+	orphan_spawn := proc(
+		_name: string,
+		_parent_pid: actod.PID,
+	) -> (
+		actod.PID,
+		bool,
+	) {
 		data := Crash_Test_Data {
 			id           = 100,
 			crash_on_msg = "crash",
@@ -945,7 +1124,11 @@ test_adopt_existing_actor :: proc(t: ^testing.T) {
 		)
 	}
 
-	adopt_ok := actod.add_child_existing(supervisor_pid, orphan_pid, orphan_spawn)
+	adopt_ok := actod.add_child_existing(
+		supervisor_pid,
+		orphan_pid,
+		orphan_spawn,
+	)
 	expect(t, adopt_ok, "Failed to adopt orphan actor")
 
 	count_ok := wait_for_child_count(supervisor_pid, 1, 500)
@@ -976,7 +1159,11 @@ test_adopt_existing_actor :: proc(t: ^testing.T) {
 test_self_termination_reasons :: proc(t: ^testing.T) {
 	reset_test_state()
 
-	reasons_to_test := []actod.Termination_Reason{.NORMAL, .INTERNAL_ERROR, .ABNORMAL}
+	reasons_to_test := []actod.Termination_Reason {
+		.NORMAL,
+		.INTERNAL_ERROR,
+		.ABNORMAL,
+	}
 
 	for test_reason in reasons_to_test {
 		create_terminating_child := make_terminating_child_spawner(test_reason)
@@ -998,10 +1185,19 @@ test_self_termination_reasons :: proc(t: ^testing.T) {
 
 		add_ok := actod.add_child(supervisor_pid, create_terminating_child)
 		expect(t, add_ok, "Failed to add child")
-		expect(t, wait_for_child_count(supervisor_pid, 1, 1000), "Child should be registered")
+		expect(
+			t,
+			wait_for_child_count(supervisor_pid, 1, 1000),
+			"Child should be registered",
+		)
 
 		children := actod.get_children(supervisor_pid)
-		if !expectf(t, len(children) == 1, "expected 1 child, got %d", len(children)) {
+		if !expectf(
+			t,
+			len(children) == 1,
+			"expected 1 child, got %d",
+			len(children),
+		) {
 			delete(children)
 			continue
 		}
@@ -1013,16 +1209,24 @@ test_self_termination_reasons :: proc(t: ^testing.T) {
 		expect_value(t, send_err, actod.Send_Error.OK)
 
 		observed := false
-		for wait_start := time.tick_now(); time.tick_since(wait_start) < 2 * time.Second; {
+		for wait_start := time.tick_now();
+		    time.tick_since(wait_start) < 2 * time.Second; {
 			if sync.atomic_load(&g_stops_observed) > stops_before {
 				observed = true
 				break
 			}
 			time.sleep(time.Millisecond)
 		}
-		expectf(t, observed, "supervisor never observed the %v termination", test_reason)
+		expectf(
+			t,
+			observed,
+			"supervisor never observed the %v termination",
+			test_reason,
+		)
 		if observed {
-			got := actod.Termination_Reason(sync.atomic_load(&g_last_stop_reason))
+			got := actod.Termination_Reason(
+				sync.atomic_load(&g_last_stop_reason),
+			)
 			expect_value(t, got, test_reason)
 		}
 
@@ -1032,7 +1236,558 @@ test_self_termination_reasons :: proc(t: ^testing.T) {
 			"TEMPORARY child should be removed after terminating",
 		)
 
-		_ = actod.send_message(supervisor_pid, actod.Terminate{reason = .NORMAL})
+		_ = actod.send_message(
+			supervisor_pid,
+			actod.Terminate{reason = .NORMAL},
+		)
 		time.sleep(50 * time.Millisecond)
 	}
+}
+
+node_shutting_down :: proc(_state: rawptr) -> bool {
+	return sync.atomic_load(&actod.NODE.shutting_down)
+}
+
+add_node_child :: proc(t: ^testing.T) -> (child_index: int, ok: bool) {
+	node_pid := actod.get_local_node_pid()
+
+	existing := actod.get_children(node_pid)
+	child_index = len(existing)
+	delete(existing)
+
+	if !expect(t, actod.add_child(node_pid, create_crash_child(node_pid)), "Failed to add a node child") do return child_index, false
+	if !expect(t, wait_for_child_count(node_pid, child_index + 1, 1000), "Node child should be spawned") do return child_index, false
+	return child_index, true
+}
+
+node_child_at :: proc(index: int) -> (actod.PID, bool) {
+	children := actod.get_children(actod.get_local_node_pid())
+	defer delete(children)
+	if index >= len(children) do return 0, false
+	return children[index], true
+}
+
+test_node_child_restarts :: proc(t: ^testing.T) {
+	reset_test_state()
+
+	node_pid := actod.get_local_node_pid()
+	child_index, added := add_node_child(t)
+	if !added do return
+
+	old_child, found := node_child_at(child_index)
+	expect(t, found, "Node child should be in the node's child list")
+
+	err := actod.send_message(
+		old_child,
+		actod.Terminate{reason = .INTERNAL_ERROR},
+	)
+	expect(t, err == .OK, "Failed to terminate the node child")
+
+	new_child, restarted := wait_for_child_pid_change(
+		node_pid,
+		old_child,
+		child_index,
+		1000,
+	)
+	expect(t, restarted, "The node should restart its own child")
+
+	if restarted do expect(t, actod.remove_child(node_pid, new_child), "Failed to remove the node child")
+}
+
+test_node_child_max_restarts_shuts_down_node :: proc(t: ^testing.T) {
+	reset_test_state()
+
+	node_pid := actod.get_local_node_pid()
+	child_index, added := add_node_child(t)
+	if !added do return
+
+	for _ in 0 ..= actod.NODE.config.actor_config.max_restarts {
+		if sync.atomic_load(&actod.NODE.shutting_down) do break
+
+		victim, found := node_child_at(child_index)
+		if !found do break
+
+		_ = actod.send_message(
+			victim,
+			actod.Terminate{reason = .INTERNAL_ERROR},
+		)
+		_, _ = wait_for_child_pid_change(node_pid, victim, child_index, 1000)
+	}
+
+	expect(
+		t,
+		poll_until(node_shutting_down, nil, time.Second),
+		"Exceeding max restarts on a node child should shut the node down",
+	)
+}
+
+test_node_child_killed_is_not_restarted :: proc(t: ^testing.T) {
+	reset_test_state()
+
+	node_pid := actod.get_local_node_pid()
+	child_index, added := add_node_child(t)
+	if !added do return
+
+	victim, found := node_child_at(child_index)
+	expect(t, found, "Node child should be in the node's child list")
+
+	expect(
+		t,
+		actod.terminate_actor(victim, .KILLED),
+		"Failed to kill the node child",
+	)
+	expect(
+		t,
+		wait_for_actor_invalid(victim, 1000),
+		"The killed node child should be reaped",
+	)
+
+	_, restarted := wait_for_child_pid_change(
+		node_pid,
+		victim,
+		child_index,
+		300,
+	)
+	expect(t, !restarted, "A KILLED node child should not be restarted")
+}
+
+spawn_node_alpha :: proc(
+	name: string,
+	parent_pid: actod.PID,
+) -> (
+	actod.PID,
+	bool,
+) {
+	actor_name := name if name != "" else "node-alpha"
+	return actod.spawn_child(
+		actor_name,
+		Crash_Test_Data {
+			crash_on_msg = "crash",
+			crash_reason = .INTERNAL_ERROR,
+		},
+		Crash_Test_Behaviour,
+		actod.make_actor_config(),
+	)
+}
+
+spawn_node_beta :: proc(
+	name: string,
+	parent_pid: actod.PID,
+) -> (
+	actod.PID,
+	bool,
+) {
+	actor_name := name if name != "" else "node-beta"
+	return actod.spawn_child(
+		actor_name,
+		Crash_Test_Data {
+			crash_on_msg = "crash",
+			crash_reason = .INTERNAL_ERROR,
+		},
+		Crash_Test_Behaviour,
+		actod.make_actor_config(),
+	)
+}
+
+index_of_node_child :: proc(pid: actod.PID) -> (int, bool) {
+	children := actod.get_children(actod.get_local_node_pid())
+	defer delete(children)
+	for child, idx in children {
+		if child == pid do return idx, true
+	}
+	return 0, false
+}
+
+test_node_child_restart_uses_its_own_spawn_func :: proc(t: ^testing.T) {
+	reset_test_state()
+
+	node_pid := actod.get_local_node_pid()
+
+	ad_hoc, spawned := actod.spawn(
+		"ad-hoc-node-child",
+		Crash_Test_Data{},
+		Crash_Test_Behaviour,
+		actod.make_actor_config(),
+		parent_pid = node_pid,
+	)
+	expect(t, spawned, "Failed to spawn an ad-hoc child of the node")
+
+	existing := actod.get_children(node_pid)
+	base := len(existing)
+	delete(existing)
+
+	expect(
+		t,
+		actod.add_child(node_pid, spawn_node_alpha),
+		"Failed to add node-alpha",
+	)
+	expect(
+		t,
+		actod.add_child(node_pid, spawn_node_beta),
+		"Failed to add node-beta",
+	)
+	expect(
+		t,
+		wait_for_child_count(node_pid, base + 2, 1000),
+		"Both node children should be spawned",
+	)
+
+	alpha, found := actod.get_actor_pid("node-alpha")
+	expect(t, found, "node-alpha should be registered")
+	alpha_index, indexed := index_of_node_child(alpha)
+	expect(t, indexed, "node-alpha should be a child of the node")
+	if !indexed do return
+
+	err := actod.send_message(alpha, actod.Terminate{reason = .INTERNAL_ERROR})
+	expect(t, err == .OK, "Failed to terminate node-alpha")
+
+	new_alpha, restarted := wait_for_child_pid_change(
+		node_pid,
+		alpha,
+		alpha_index,
+		1000,
+	)
+	expect(t, restarted, "node-alpha should be restarted")
+	if restarted do expect_value(t, actod.get_actor_name(new_alpha), "node-alpha")
+
+	_ = actod.terminate_actor(ad_hoc, .SHUTDOWN)
+}
+
+spawn_dies_in_init :: proc(
+	name: string,
+	parent_pid: actod.PID,
+) -> (
+	actod.PID,
+	bool,
+) {
+	actor_name := name if name != "" else "dies-in-init"
+	return actod.spawn_child(
+		actor_name,
+		Crash_Test_Data{should_panic = true, crash_reason = .SHUTDOWN},
+		Crash_Test_Behaviour,
+		actod.make_actor_config(),
+	)
+}
+
+system_actor_count :: proc() -> int {
+	count := 1
+	if actod.NODE.timer_pid != 0 do count += 1
+	if actod.NODE.observer_pid != {} do count += 1
+	if actod.NODE.hot_reload_pid != 0 do count += 1
+	return count
+}
+
+only_system_actors_registered :: proc(_state: rawptr) -> bool {
+	return actod.num_used(&actod.NODE.actor_registry) == system_actor_count()
+}
+
+test_node_child_dying_during_node_spawn_is_reaped :: proc(t: ^testing.T) {
+	expect(
+		t,
+		poll_until(only_system_actors_registered, nil, time.Second),
+		"a child that terminated during node_init should be reaped, not left in the registry until shutdown times out",
+	)
+}
+
+Tick_Counter :: struct {
+	timer_id: u32,
+}
+
+g_tick_count: u64
+
+tick_counter_init :: proc(d: ^Tick_Counter) {
+	id, _ := actod.set_timer(20 * time.Millisecond, true)
+	d.timer_id = id
+}
+
+tick_counter_handle :: proc(d: ^Tick_Counter, from: actod.PID, msg: any) {
+	if _, is_tick := msg.(actod.Timer_Tick); is_tick do sync.atomic_add(&g_tick_count, 1)
+}
+
+Tick_Counter_Behaviour := actod.Actor_Behaviour(Tick_Counter) {
+	init           = tick_counter_init,
+	handle_message = tick_counter_handle,
+}
+
+Tick_Floor :: struct {
+	floor: u64,
+}
+
+ticks_above :: proc(state: rawptr) -> bool {
+	probe := cast(^Tick_Floor)state
+	return sync.atomic_load(&g_tick_count) > probe.floor
+}
+
+Pid_Change_Probe :: struct {
+	slot: ^actod.PID,
+	old:  actod.PID,
+}
+
+system_pid_replaced :: proc(state: rawptr) -> bool {
+	probe := cast(^Pid_Change_Probe)state
+	current := probe.slot^
+	return(
+		current != probe.old &&
+		current != 0 &&
+		actod.valid(&actod.NODE.actor_registry, current) \
+	)
+}
+
+test_timer_actor_restarts_and_pending_timers_survive :: proc(t: ^testing.T) {
+	sync.atomic_store(&g_tick_count, 0)
+
+	_, spawned := actod.spawn(
+		"tick-counter",
+		Tick_Counter{},
+		Tick_Counter_Behaviour,
+	)
+	expect(t, spawned, "Failed to spawn the tick counter")
+
+	first := Tick_Floor {
+		floor = 0,
+	}
+	expect(
+		t,
+		poll_until(ticks_above, &first, time.Second),
+		"The repeating timer should tick before the restart",
+	)
+
+	old_timer := actod.NODE.timer_pid
+	err := actod.send_message(
+		old_timer,
+		actod.Terminate{reason = .INTERNAL_ERROR},
+	)
+	expect(t, err == .OK, "Failed to terminate the timer actor")
+
+	replaced := Pid_Change_Probe {
+		slot = &actod.NODE.timer_pid,
+		old  = old_timer,
+	}
+	expect(
+		t,
+		poll_until(system_pid_replaced, &replaced, 2 * time.Second),
+		"The node should restart the timer actor",
+	)
+
+	after_restart := Tick_Floor {
+		floor = sync.atomic_load(&g_tick_count) + 2,
+	}
+	expect(
+		t,
+		poll_until(ticks_above, &after_restart, 2 * time.Second),
+		"A timer registered before the restart should keep firing on the restarted timer actor",
+	)
+}
+
+test_observer_actor_restarts :: proc(t: ^testing.T) {
+	old_observer := actod.NODE.observer_pid
+	expect(
+		t,
+		old_observer != {},
+		"The observer should be running for this test",
+	)
+
+	err := actod.send_message(
+		old_observer,
+		actod.Terminate{reason = .INTERNAL_ERROR},
+	)
+	expect(t, err == .OK, "Failed to terminate the observer actor")
+
+	replaced := Pid_Change_Probe {
+		slot = &actod.NODE.observer_pid,
+		old  = old_observer,
+	}
+	expect(
+		t,
+		poll_until(system_pid_replaced, &replaced, 2 * time.Second),
+		"The node should restart the observer with a fresh pid",
+	)
+}
+
+test_direct_child_registers_from_foreign_thread_and_is_pruned :: proc(
+	t: ^testing.T,
+) {
+	reset_test_state()
+
+	supervisor_pid, ok := actod.spawn(
+		"foreign-registration-supervisor",
+		Supervisor_Test_Data{id = 300},
+		Supervisor_Test_Behaviour,
+		actod.make_actor_config(),
+	)
+	expect(t, ok, "Failed to spawn supervisor")
+
+	child, spawned := actod.spawn(
+		"foreign-registered-child",
+		Crash_Test_Data{},
+		Crash_Test_Behaviour,
+		actod.make_actor_config(),
+		parent_pid = supervisor_pid,
+	)
+	expect(t, spawned, "Failed to spawn the child from the test thread")
+
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 1, 1000),
+		"A child spawned from another thread should appear in the parent's child list once the parent drains its spawn signals",
+	)
+
+	err := actod.send_message(child, actod.Terminate{reason = .INTERNAL_ERROR})
+	expect(t, err == .OK, "Failed to terminate the child")
+
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 0, 1000),
+		"A directly spawned child should be pruned when it dies, not restarted",
+	)
+
+	_ = actod.send_message(supervisor_pid, actod.Terminate{reason = .NORMAL})
+}
+
+spawn_temporary_crash_child :: proc(
+	name: string,
+	parent_pid: actod.PID,
+) -> (
+	actod.PID,
+	bool,
+) {
+	actor_name := name if name != "" else "temporary-crash-child"
+	return actod.spawn_child(
+		actor_name,
+		Crash_Test_Data {
+			crash_on_msg = "crash",
+			crash_reason = .INTERNAL_ERROR,
+		},
+		Crash_Test_Behaviour,
+		actod.make_actor_config(restart_policy = .TEMPORARY),
+	)
+}
+
+test_restart_policy_is_read_from_the_child :: proc(t: ^testing.T) {
+	reset_test_state()
+
+	supervisor_pid, ok := actod.spawn(
+		"per-child-policy-supervisor",
+		Supervisor_Test_Data{id = 301},
+		Supervisor_Test_Behaviour,
+		actod.make_actor_config(
+			restart_policy = .PERMANENT,
+			max_restarts = 10,
+		),
+	)
+	expect(t, ok, "Failed to spawn supervisor")
+
+	expect(
+		t,
+		actod.add_child(supervisor_pid, spawn_temporary_crash_child),
+		"Failed to add the TEMPORARY child",
+	)
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 1, 1000),
+		"Child should be spawned",
+	)
+
+	children := actod.get_children(supervisor_pid)
+	child := children[0]
+	delete(children)
+
+	err := actod.send_message(child, actod.Terminate{reason = .INTERNAL_ERROR})
+	expect(t, err == .OK, "Failed to terminate the child")
+
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 0, 1000),
+		"A TEMPORARY child must not be restarted by a PERMANENT supervisor: the policy belongs to the child",
+	)
+
+	_ = actod.send_message(supervisor_pid, actod.Terminate{reason = .NORMAL})
+}
+
+spawn_one_for_all_declared_child :: proc(
+	name: string,
+	parent_pid: actod.PID,
+) -> (
+	actod.PID,
+	bool,
+) {
+	actor_name := name if name != "" else "one-for-all-declared"
+	return actod.spawn_child(
+		actor_name,
+		Crash_Test_Data {
+			crash_on_msg = "crash",
+			crash_reason = .INTERNAL_ERROR,
+		},
+		Crash_Test_Behaviour,
+		actod.make_actor_config(),
+	)
+}
+
+test_one_for_all_prunes_direct_children :: proc(t: ^testing.T) {
+	reset_test_state()
+
+	supervisor_pid, ok := actod.spawn(
+		"one-for-all-prune-supervisor",
+		Supervisor_Test_Data{id = 302},
+		Supervisor_Test_Behaviour,
+		actod.make_actor_config(
+			supervision_strategy = .ONE_FOR_ALL,
+			max_restarts = 10,
+		),
+	)
+	expect(t, ok, "Failed to spawn supervisor")
+
+	expect(
+		t,
+		actod.add_child(supervisor_pid, spawn_one_for_all_declared_child),
+		"Failed to add the declared child",
+	)
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 1, 1000),
+		"Declared child should be spawned",
+	)
+
+	direct, spawned := actod.spawn(
+		"one-for-all-direct",
+		Crash_Test_Data{},
+		Crash_Test_Behaviour,
+		actod.make_actor_config(),
+		parent_pid = supervisor_pid,
+	)
+	expect(t, spawned, "Failed to spawn the direct child")
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 2, 1000),
+		"Direct child should be registered",
+	)
+
+	declared, found := actod.get_actor_pid("one-for-all-declared")
+	expect(t, found, "Declared child should be registered by name")
+
+	err := actod.send_message(
+		declared,
+		actod.Terminate{reason = .INTERNAL_ERROR},
+	)
+	expect(t, err == .OK, "Failed to crash the declared child")
+
+	expect(
+		t,
+		wait_for_child_count(supervisor_pid, 1, 2000),
+		"ONE_FOR_ALL should kill and prune the direct child and restart only the declared one",
+	)
+	expect(
+		t,
+		wait_for_actor_invalid(direct, 1000),
+		"The killed direct child should be reaped",
+	)
+
+	restarted, found_again := actod.get_actor_pid("one-for-all-declared")
+	expect(
+		t,
+		found_again && restarted != declared,
+		"The declared child should come back under a new pid",
+	)
+
+	_ = actod.send_message(supervisor_pid, actod.Terminate{reason = .NORMAL})
 }

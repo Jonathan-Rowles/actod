@@ -38,7 +38,11 @@ Leak_Supervisor_Behaviour :: actod.Actor_Behaviour(Leak_Supervisor_Data) {
 	on_child_terminated = leak_supervisor_on_child_terminated,
 }
 
-leak_supervisor_handle_message :: proc(data: ^Leak_Supervisor_Data, from: actod.PID, msg: any) {
+leak_supervisor_handle_message :: proc(
+	data: ^Leak_Supervisor_Data,
+	from: actod.PID,
+	msg: any,
+) {
 	if cmd, ok := msg.(Leak_Supervisor_Cmd); ok {
 		switch cmd {
 		case .Block:
@@ -78,7 +82,10 @@ test_supervisor_survives_many_child_terminations :: proc(t: ^testing.T) {
 
 	for round in 0 ..< LEAK_TEST_ROUNDS {
 		for _ in 0 ..< LEAK_TEST_BATCH {
-			if added := actod.add_child(supervisor_pid, create_crash_child(0)); !added {
+			if added := actod.add_child(
+				supervisor_pid,
+				create_temporary_crash_child(0),
+			); !added {
 				fail_hard("failed to add child in round %d", round)
 			}
 		}
@@ -108,7 +115,11 @@ test_supervisor_survives_many_child_terminations :: proc(t: ^testing.T) {
 
 	reaped := sync.atomic_load(&reaped_by_supervisor)
 	if reaped != expected {
-		fail_hard("supervisor processed only %d of %d Actor_Stopped messages", reaped, expected)
+		fail_hard(
+			"supervisor processed only %d of %d Actor_Stopped messages",
+			reaped,
+			expected,
+		)
 	}
 
 	_ = actod.send_message(supervisor_pid, actod.Terminate{reason = .NORMAL})
@@ -133,7 +144,10 @@ test_mass_simultaneous_child_deaths :: proc(t: ^testing.T) {
 	for _ in 0 ..< MASS_DEATH_CHILDREN {
 		added := false
 		for _ in 0 ..< 200 {
-			if add_ok := actod.add_child(supervisor_pid, create_crash_child(0)); add_ok {
+			if add_ok := actod.add_child(
+				supervisor_pid,
+				create_temporary_crash_child(0),
+			); add_ok {
 				added = true
 				break
 			}
@@ -206,7 +220,10 @@ test_blocked_supervisor_past_old_retry_window :: proc(t: ^testing.T) {
 	for _ in 0 ..< BLOCKED_SUPERVISOR_CHILDREN {
 		added := false
 		for _ in 0 ..< 200 {
-			if add_ok := actod.add_child(supervisor_pid, create_crash_child(0)); add_ok {
+			if add_ok := actod.add_child(
+				supervisor_pid,
+				create_temporary_crash_child(0),
+			); add_ok {
 				added = true
 				break
 			}
@@ -216,7 +233,11 @@ test_blocked_supervisor_past_old_retry_window :: proc(t: ^testing.T) {
 	}
 	expect(
 		t,
-		wait_for_child_count(supervisor_pid, BLOCKED_SUPERVISOR_CHILDREN, 3000),
+		wait_for_child_count(
+			supervisor_pid,
+			BLOCKED_SUPERVISOR_CHILDREN,
+			3000,
+		),
 		"All children should be registered",
 	)
 

@@ -349,6 +349,7 @@ Hot_API :: struct {
 	node_init:                 proc(name: string, opts: System_Config, loc: runtime.Source_Code_Location),
 	node_shutdown:             proc(loc: runtime.Source_Code_Location),
 	await_signal:              proc(),
+	shutdown_requested:        proc() -> bool,
 	sim_pump:                  proc() -> bool,
 	sim_seed:                  proc(seed: u64),
 	sim_run_until_idle:        proc(max_steps: int) -> int,
@@ -471,6 +472,10 @@ node_shutdown :: proc(loc: runtime.Source_Code_Location = #caller_location) {
 
 await_signal :: proc() {
 	hot_api.await_signal()
+}
+
+shutdown_requested :: proc() -> bool {
+	return hot_api.shutdown_requested()
 }
 
 sim_pump :: proc() -> bool {

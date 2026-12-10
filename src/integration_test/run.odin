@@ -13,7 +13,8 @@ import "core:time"
 import "network/shared"
 
 INTEGRATION_TEST_BIN ::
-	"bin/integration_test" when ODIN_OS != .Windows else "bin\\integration_test.exe"
+	"bin/integration_test" when ODIN_OS !=
+	.Windows else "bin\\integration_test.exe"
 
 
 Test_Entry :: struct {
@@ -29,15 +30,26 @@ Test_Entry :: struct {
 	udp_port:              int,
 	expects_error_logs:    bool,
 	sim_mode:              bool,
+	children:              []actod.SPAWN,
+	enable_observer:       bool,
 }
 
 ALL_TESTS :: []Test_Entry {
 	// Core actor tests
 	{name = "test_actor_lifecycle", test_proc = test_actor_lifecycle},
-	{name = "test_on_wake_interrupts_foreign_wait", test_proc = test_on_wake_interrupts_foreign_wait},
-	{name = "test_request_reply_pattern", test_proc = test_request_reply_pattern},
+	{
+		name = "test_on_wake_interrupts_foreign_wait",
+		test_proc = test_on_wake_interrupts_foreign_wait,
+	},
+	{
+		name = "test_request_reply_pattern",
+		test_proc = test_request_reply_pattern,
+	},
 	{name = "test_ask_reply_roundtrip", test_proc = test_ask_reply_roundtrip},
-	{name = "test_ask_timeout_and_late_reply", test_proc = test_ask_timeout_and_late_reply},
+	{
+		name = "test_ask_timeout_and_late_reply",
+		test_proc = test_ask_timeout_and_late_reply,
+	},
 	{name = "test_pipeline_pattern", test_proc = test_pipeline_pattern},
 	{name = "test_broadcast_pattern", test_proc = test_broadcast_pattern},
 	{
@@ -55,28 +67,135 @@ ALL_TESTS :: []Test_Entry {
 		name = "test_pool_cleanup_on_actor_termination",
 		test_proc = test_pool_cleanup_on_actor_termination,
 	},
-	{name = "test_registry_consistency", test_proc = test_registry_consistency},
-	{name = "test_worker_contention", test_proc = test_worker_contention, worker_count = 2},
-	{name = "test_sim_pump_basic", test_proc = test_sim_pump_basic, sim_mode = true, worker_count = 2},
-	{name = "test_sim_virtual_timer", test_proc = test_sim_virtual_timer, sim_mode = true, worker_count = 2},
-	{name = "test_sim_seeded_determinism", test_proc = test_sim_seeded_determinism, sim_mode = true, worker_count = 2},
-	{name = "test_sim_two_nodes", test_proc = test_sim_two_nodes, sim_mode = true, worker_count = 2},
-	{name = "test_sim_virtual_transport", test_proc = test_sim_virtual_transport, sim_mode = true, worker_count = 2},
-	{name = "test_sim_mesh_basic", test_proc = test_sim_mesh_basic, sim_mode = true, worker_count = 2},
-	{name = "test_sim_mesh_determinism", test_proc = test_sim_mesh_determinism, sim_mode = true, worker_count = 2},
-	{name = "test_sim_mesh_partition_heal", test_proc = test_sim_mesh_partition_heal, sim_mode = true, worker_count = 2},
-	{name = "test_sim_mesh_crash_restart", test_proc = test_sim_mesh_crash_restart, sim_mode = true, worker_count = 2},
-	{name = "test_sim_mesh_remote_spawn_supervision", test_proc = test_sim_mesh_remote_spawn_supervision, sim_mode = true, worker_count = 2},
-	{name = "test_sim_mesh_discovery", test_proc = test_sim_mesh_discovery, sim_mode = true, worker_count = 2},
-	{name = "test_sim_mesh_pool_scale_up", test_proc = test_sim_mesh_pool_scale_up, sim_mode = true, worker_count = 2},
-	{name = "test_sim_regression_stale_gossip_after_restart", test_proc = test_sim_regression_stale_gossip_after_restart, sim_mode = true, worker_count = 2},
-	{name = "test_sim_regression_relay_heals_lost_broadcast", test_proc = test_sim_regression_relay_heals_lost_broadcast, sim_mode = true, worker_count = 2},
-	{name = "test_sim_regression_relay_cannot_resurrect", test_proc = test_sim_regression_relay_cannot_resurrect, sim_mode = true, worker_count = 2},
-	{name = "test_sim_regression_pool_peer_crash", test_proc = test_sim_regression_pool_peer_crash, sim_mode = true, worker_count = 2},
-	{name = "test_sim_regression_idle_pool_ring_parks", test_proc = test_sim_regression_idle_pool_ring_parks, sim_mode = true, worker_count = 2},
-	{name = "test_sim_regression_publish_during_scale_down", test_proc = test_sim_regression_publish_during_scale_down, sim_mode = true, worker_count = 2},
-	{name = "test_sim_vopr", test_proc = test_sim_vopr, sim_mode = true, worker_count = 2},
-	{name = "test_sim_scale_up_race", test_proc = test_sim_scale_up_race, sim_mode = true, worker_count = 2},
+	{
+		name = "test_registry_consistency",
+		test_proc = test_registry_consistency,
+	},
+	{
+		name = "test_worker_contention",
+		test_proc = test_worker_contention,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_pump_basic",
+		test_proc = test_sim_pump_basic,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_virtual_timer",
+		test_proc = test_sim_virtual_timer,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_seeded_determinism",
+		test_proc = test_sim_seeded_determinism,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_two_nodes",
+		test_proc = test_sim_two_nodes,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_virtual_transport",
+		test_proc = test_sim_virtual_transport,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_mesh_basic",
+		test_proc = test_sim_mesh_basic,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_mesh_determinism",
+		test_proc = test_sim_mesh_determinism,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_mesh_partition_heal",
+		test_proc = test_sim_mesh_partition_heal,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_mesh_crash_restart",
+		test_proc = test_sim_mesh_crash_restart,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_mesh_remote_spawn_supervision",
+		test_proc = test_sim_mesh_remote_spawn_supervision,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_mesh_discovery",
+		test_proc = test_sim_mesh_discovery,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_mesh_pool_scale_up",
+		test_proc = test_sim_mesh_pool_scale_up,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_regression_stale_gossip_after_restart",
+		test_proc = test_sim_regression_stale_gossip_after_restart,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_regression_relay_heals_lost_broadcast",
+		test_proc = test_sim_regression_relay_heals_lost_broadcast,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_regression_relay_cannot_resurrect",
+		test_proc = test_sim_regression_relay_cannot_resurrect,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_regression_pool_peer_crash",
+		test_proc = test_sim_regression_pool_peer_crash,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_regression_idle_pool_ring_parks",
+		test_proc = test_sim_regression_idle_pool_ring_parks,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_regression_publish_during_scale_down",
+		test_proc = test_sim_regression_publish_during_scale_down,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_vopr",
+		test_proc = test_sim_vopr,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_scale_up_race",
+		test_proc = test_sim_scale_up_race,
+		sim_mode = true,
+		worker_count = 2,
+	},
 	{
 		name = "test_reclaim_churn_under_termination",
 		test_proc = test_reclaim_churn_under_termination,
@@ -124,7 +243,10 @@ ALL_TESTS :: []Test_Entry {
 		test_proc = test_supervisor_survives_many_child_terminations,
 		worker_count = 2,
 	},
-	{name = "test_wait_helpers_honor_timeout", test_proc = test_wait_helpers_honor_timeout},
+	{
+		name = "test_wait_helpers_honor_timeout",
+		test_proc = test_wait_helpers_honor_timeout,
+	},
 	{
 		name = "test_mass_simultaneous_child_deaths",
 		test_proc = test_mass_simultaneous_child_deaths,
@@ -139,22 +261,92 @@ ALL_TESTS :: []Test_Entry {
 	},
 
 	// Supervisor hierarchy tests
-	{name = "test_supervisor_child_lifecycle", test_proc = test_supervisor_child_lifecycle},
-	{name = "test_one_for_one_strategy", test_proc = test_one_for_one_strategy},
-	{name = "test_permanent_restart_policy", test_proc = test_permanent_restart_policy},
-	{name = "test_add_child_dynamically", test_proc = test_add_child_dynamically},
-	{name = "test_remove_child_dynamically", test_proc = test_remove_child_dynamically},
-	{name = "test_adopt_existing_actor", test_proc = test_adopt_existing_actor},
-	{name = "test_self_termination_reasons", test_proc = test_self_termination_reasons},
-	{name = "test_transient_restart_policy", test_proc = test_transient_restart_policy},
-	{name = "test_rest_for_one_strategy", test_proc = test_rest_for_one_strategy},
+	{
+		name = "test_supervisor_child_lifecycle",
+		test_proc = test_supervisor_child_lifecycle,
+	},
+	{
+		name = "test_one_for_one_strategy",
+		test_proc = test_one_for_one_strategy,
+	},
+	{
+		name = "test_permanent_restart_policy",
+		test_proc = test_permanent_restart_policy,
+	},
+	{name = "test_node_child_restarts", test_proc = test_node_child_restarts},
+	{
+		name = "test_node_child_killed_is_not_restarted",
+		test_proc = test_node_child_killed_is_not_restarted,
+	},
+	{
+		name = "test_node_child_restart_uses_its_own_spawn_func",
+		test_proc = test_node_child_restart_uses_its_own_spawn_func,
+	},
+	{
+		name = "test_node_child_dying_during_node_spawn_is_reaped",
+		test_proc = test_node_child_dying_during_node_spawn_is_reaped,
+		children = {spawn_dies_in_init},
+	},
+	{
+		name = "test_timer_actor_restarts_and_pending_timers_survive",
+		test_proc = test_timer_actor_restarts_and_pending_timers_survive,
+	},
+	{
+		name = "test_observer_actor_restarts",
+		test_proc = test_observer_actor_restarts,
+		enable_observer = true,
+	},
+	{
+		name = "test_direct_child_registers_from_foreign_thread_and_is_pruned",
+		test_proc = test_direct_child_registers_from_foreign_thread_and_is_pruned,
+	},
+	{
+		name = "test_restart_policy_is_read_from_the_child",
+		test_proc = test_restart_policy_is_read_from_the_child,
+	},
+	{
+		name = "test_one_for_all_prunes_direct_children",
+		test_proc = test_one_for_all_prunes_direct_children,
+	},
+	{
+		name = "test_node_child_max_restarts_shuts_down_node",
+		test_proc = test_node_child_max_restarts_shuts_down_node,
+		expects_error_logs = true,
+	},
+	{
+		name = "test_add_child_dynamically",
+		test_proc = test_add_child_dynamically,
+	},
+	{
+		name = "test_remove_child_dynamically",
+		test_proc = test_remove_child_dynamically,
+	},
+	{
+		name = "test_adopt_existing_actor",
+		test_proc = test_adopt_existing_actor,
+	},
+	{
+		name = "test_self_termination_reasons",
+		test_proc = test_self_termination_reasons,
+	},
+	{
+		name = "test_transient_restart_policy",
+		test_proc = test_transient_restart_policy,
+	},
+	{
+		name = "test_rest_for_one_strategy",
+		test_proc = test_rest_for_one_strategy,
+	},
 	{
 		name = "test_remove_child_then_restart_all",
 		test_proc = test_remove_child_then_restart_all,
 	},
 	{name = "test_string_handling", test_proc = test_string_handling},
 	{name = "test_byte_slice_handling", test_proc = test_byte_slice_handling},
-	{name = "test_union_message_handling", test_proc = test_union_message_handling},
+	{
+		name = "test_union_message_handling",
+		test_proc = test_union_message_handling,
+	},
 
 	// Behaviour registry tests
 	{name = "test_spawn_by_name", test_proc = test_spawn_by_name},
@@ -173,16 +365,27 @@ ALL_TESTS :: []Test_Entry {
 	{name = "test_timer_one_shot", test_proc = test_timer_one_shot},
 	{name = "test_timer_cancel", test_proc = test_timer_cancel},
 	{name = "test_timer_multiple", test_proc = test_timer_multiple},
-	{name = "test_timer_cleanup_on_termination", test_proc = test_timer_cleanup_on_termination},
+	{
+		name = "test_timer_cleanup_on_termination",
+		test_proc = test_timer_cleanup_on_termination,
+	},
 
 	// Panic recovery tests
-	{name = "test_actor_panic_recovery", test_proc = test_actor_panic_recovery, expects_error_logs = true},
+	{
+		name = "test_actor_panic_recovery",
+		test_proc = test_actor_panic_recovery,
+		expects_error_logs = true,
+	},
 	{
 		name = "test_actor_panic_supervisor_restart",
 		test_proc = test_actor_panic_supervisor_restart,
 		expects_error_logs = true,
 	},
-	{name = "test_actor_panic_in_init", test_proc = test_actor_panic_in_init, expects_error_logs = true},
+	{
+		name = "test_actor_panic_in_init",
+		test_proc = test_actor_panic_in_init,
+		expects_error_logs = true,
+	},
 	{
 		name = "test_crash_runs_terminate_and_reaps_children",
 		test_proc = test_crash_runs_terminate_and_reaps_children,
@@ -195,9 +398,19 @@ ALL_TESTS :: []Test_Entry {
 	},
 
 	// Slower tests
-	{name = "test_restart_limit_within_window", test_proc = test_restart_limit_within_window, expects_error_logs = true},
-	{name = "test_restart_limit_window_reset", test_proc = test_restart_limit_window_reset},
-	{name = "test_one_for_all_strategy", test_proc = test_one_for_all_strategy},
+	{
+		name = "test_restart_limit_within_window",
+		test_proc = test_restart_limit_within_window,
+		expects_error_logs = true,
+	},
+	{
+		name = "test_restart_limit_window_reset",
+		test_proc = test_restart_limit_window_reset,
+	},
+	{
+		name = "test_one_for_all_strategy",
+		test_proc = test_one_for_all_strategy,
+	},
 
 	// Distributed tests - each gets a unique base port range for parallel execution
 	{
@@ -311,6 +524,13 @@ ALL_TESTS :: []Test_Entry {
 		is_networked = true,
 	},
 	{
+		name = "test_node_remote_child_restart",
+		test_proc = test_node_remote_child_restart,
+		port = 17250,
+		node_name = "TestNode1",
+		is_networked = true,
+	},
+	{
 		name = "test_remote_one_for_all_restart",
 		test_proc = test_remote_one_for_all_restart,
 		port = 17100,
@@ -420,13 +640,25 @@ ALL_TESTS :: []Test_Entry {
 
 	// Hot reload tests (Phase 1a)
 	{name = "test_hot_reload_basic", test_proc = test_hot_reload_basic},
-	{name = "test_hot_reload_state_preserved", test_proc = test_hot_reload_state_preserved},
-	{name = "test_reload_behaviour_system_msg", test_proc = test_reload_behaviour_system_msg},
+	{
+		name = "test_hot_reload_state_preserved",
+		test_proc = test_hot_reload_state_preserved,
+	},
+	{
+		name = "test_reload_behaviour_system_msg",
+		test_proc = test_reload_behaviour_system_msg,
+	},
 	{name = "test_rollback", test_proc = test_rollback},
 
 	// Hot reload tests (Phase 1b, file watcher + dev workflow)
-	{name = "test_file_watcher_detection", test_proc = test_file_watcher_detection},
-	{name = "test_file_watcher_excludes_tmp", test_proc = test_file_watcher_excludes_tmp},
+	{
+		name = "test_file_watcher_detection",
+		test_proc = test_file_watcher_detection,
+	},
+	{
+		name = "test_file_watcher_excludes_tmp",
+		test_proc = test_file_watcher_excludes_tmp,
+	},
 	{
 		name = "test_hot_reload_under_load",
 		test_proc = test_hot_reload_under_load,
@@ -467,7 +699,8 @@ test_worker_weight :: proc(entry: Test_Entry) -> int {
 }
 
 run_test_entry :: proc(entry: Test_Entry) -> bool {
-	port := entry.port if entry.port != 0 else (8080 if entry.is_networked else 0)
+	port :=
+		entry.port if entry.port != 0 else (8080 if entry.is_networked else 0)
 	node_name := entry.node_name if entry.node_name != "" else entry.name
 
 	if entry.is_networked {
@@ -486,13 +719,17 @@ run_test_entry :: proc(entry: Test_Entry) -> bool {
 		reconnect_retry_delay = 300 * time.Millisecond,
 	)
 
+	actor_config := actod.make_actor_config(
+		logging = actod.make_log_config(level = test_log_level()),
+	)
+	if len(entry.children) > 0 do actor_config.children = actod.make_children(..entry.children)
+
 	node_opts := actod.make_node_config(
 		network = network_config,
-		actor_config = actod.make_actor_config(
-			logging = actod.make_log_config(level = test_log_level()),
-		),
+		actor_config = actor_config,
 		hot_reload_dev = entry.hot_reload_dev,
 		hot_reload_watch_path = entry.hot_reload_watch_path,
+		enable_observer = entry.enable_observer,
 	)
 	node_opts.worker_count = resolve_worker_count(entry)
 	node_opts.sim_mode = entry.sim_mode
@@ -507,7 +744,11 @@ run_test_entry :: proc(entry: Test_Entry) -> bool {
 	entry.test_proc(&t)
 	failed := testing.failed(&t)
 	if failed {
-		fmt.eprintf("Test %s: %d failed expectation(s)\n", entry.name, t.error_count)
+		fmt.eprintf(
+			"Test %s: %d failed expectation(s)\n",
+			entry.name,
+			t.error_count,
+		)
 	}
 
 	if actod.NODE.started {
@@ -516,7 +757,11 @@ run_test_entry :: proc(entry: Test_Entry) -> bool {
 
 	final_count := actod.num_used(&actod.NODE.actor_registry)
 	if final_count > 0 {
-		fmt.eprintf("Test %s: zombie actors detected (%d remaining)\n", entry.name, final_count)
+		fmt.eprintf(
+			"Test %s: zombie actors detected (%d remaining)\n",
+			entry.name,
+			final_count,
+		)
 		return false
 	}
 
@@ -560,7 +805,10 @@ test_watchdog_proc :: proc(data: rawptr) {
 	}
 }
 
-run_test_in_subprocess :: proc(test_name: string, expects_error_logs: bool) -> Test_Result {
+run_test_in_subprocess :: proc(
+	test_name: string,
+	expects_error_logs: bool,
+) -> Test_Result {
 	result := Test_Result {
 		name    = test_name,
 		success = false,
@@ -579,13 +827,19 @@ run_test_in_subprocess :: proc(test_name: string, expects_error_logs: bool) -> T
 		os.O_WRONLY | os.O_CREATE | os.O_TRUNC | os.File_Flags{.Inheritable},
 	)
 	if stderr_open_err != nil {
-		fmt.eprintf("Failed to capture stderr for %s: %v\n", test_name, stderr_open_err)
+		fmt.eprintf(
+			"Failed to capture stderr for %s: %v\n",
+			test_name,
+			stderr_open_err,
+		)
 		return result
 	}
 
 	proc_desc := os.Process_Desc {
 		command = []string{INTEGRATION_TEST_BIN},
-		env     = make_test_env([]string{fmt.tprintf("ACTOD_TEST_RUN=%s", test_name)}),
+		env     = make_test_env(
+			[]string{fmt.tprintf("ACTOD_TEST_RUN=%s", test_name)},
+		),
 		stdout  = os.stdout,
 		stderr  = stderr_f,
 	}
@@ -593,14 +847,21 @@ run_test_in_subprocess :: proc(test_name: string, expects_error_logs: bool) -> T
 	process, err := os.process_start(proc_desc)
 	os.close(stderr_f)
 	if err != nil {
-		fmt.eprintf("Failed to start test process for %s: %v\n", test_name, err)
+		fmt.eprintf(
+			"Failed to start test process for %s: %v\n",
+			test_name,
+			err,
+		)
 		return result
 	}
 
 	watchdog_data := Watchdog_Data {
 		process = process,
 	}
-	watchdog := thread.create_and_start_with_data(&watchdog_data, test_watchdog_proc)
+	watchdog := thread.create_and_start_with_data(
+		&watchdog_data,
+		test_watchdog_proc,
+	)
 
 	state, wait_err := os.process_wait(process)
 
@@ -608,7 +869,10 @@ run_test_in_subprocess :: proc(test_name: string, expects_error_logs: bool) -> T
 	thread.join(watchdog)
 	thread.destroy(watchdog)
 
-	captured, read_err := os.read_entire_file(stderr_path, context.temp_allocator)
+	captured, read_err := os.read_entire_file(
+		stderr_path,
+		context.temp_allocator,
+	)
 	if read_err == nil && len(captured) > 0 {
 		os.write(os.stderr, captured)
 		result.logged_err = first_logged_error(string(captured))
@@ -625,7 +889,8 @@ run_test_in_subprocess :: proc(test_name: string, expects_error_logs: bool) -> T
 	}
 
 	result.exit_code = state.exit_code
-	result.success = state.exit_code == 0 && (expects_error_logs || result.logged_err == "")
+	result.success =
+		state.exit_code == 0 && (expects_error_logs || result.logged_err == "")
 
 	return result
 }
@@ -633,7 +898,8 @@ run_test_in_subprocess :: proc(test_name: string, expects_error_logs: bool) -> T
 first_logged_error :: proc(output: string) -> string {
 	remaining := output
 	for line in strings.split_lines_iterator(&remaining) {
-		if strings.contains(line, "[ERROR]") || strings.contains(line, "[FATAL]") {
+		if strings.contains(line, "[ERROR]") ||
+		   strings.contains(line, "[FATAL]") {
 			return strings.trim_space(line)
 		}
 	}
@@ -642,11 +908,18 @@ first_logged_error :: proc(output: string) -> string {
 
 test_thread_proc :: proc(data: rawptr) {
 	ctx := cast(^Test_Thread_Context)data
-	ctx.result^ = run_test_in_subprocess(ctx.entry.name, ctx.entry.expects_error_logs)
+	ctx.result^ = run_test_in_subprocess(
+		ctx.entry.name,
+		ctx.entry.expects_error_logs,
+	)
 	if ctx.result.success {
 		fmt.printf("  PASS: %s\n", ctx.result.name)
 	} else if ctx.result.exit_code == 0 && ctx.result.logged_err != "" {
-		fmt.printf("  FAIL: %s (logged error: %s)\n", ctx.result.name, ctx.result.logged_err)
+		fmt.printf(
+			"  FAIL: %s (logged error: %s)\n",
+			ctx.result.name,
+			ctx.result.logged_err,
+		)
 	} else if ctx.result.exit_code == -1 {
 		fmt.printf(
 			"  TIMEOUT: %s (killed after %ds)\n",
@@ -654,7 +927,11 @@ test_thread_proc :: proc(data: rawptr) {
 			TEST_TIMEOUT_SECONDS * timeout_scale(),
 		)
 	} else {
-		fmt.printf("  FAIL: %s (exit code: %d)\n", ctx.result.name, ctx.result.exit_code)
+		fmt.printf(
+			"  FAIL: %s (exit code: %d)\n",
+			ctx.result.name,
+			ctx.result.exit_code,
+		)
 	}
 }
 
@@ -692,7 +969,8 @@ run_tests_parallel :: proc(t: ^testing.T) {
 		batch_weight := 0
 		for batch_end < len(tests) {
 			weight := test_worker_weight(tests[batch_end])
-			if batch_end > batch_start && batch_weight + weight > worker_budget {
+			if batch_end > batch_start &&
+			   batch_weight + weight > worker_budget {
 				break
 			}
 			batch_weight += weight
@@ -704,7 +982,10 @@ run_tests_parallel :: proc(t: ^testing.T) {
 				entry  = tests[i],
 				result = &results[i],
 			}
-			threads[i] = thread.create_and_start_with_data(&contexts[i], test_thread_proc)
+			threads[i] = thread.create_and_start_with_data(
+				&contexts[i],
+				test_thread_proc,
+			)
 		}
 
 		for i in batch_start ..< batch_end {
@@ -736,7 +1017,10 @@ run_tests_parallel :: proc(t: ^testing.T) {
 
 @(test)
 run_integration_tests :: proc(t: ^testing.T) {
-	if test_name, ok := os.lookup_env("ACTOD_TEST_RUN", context.temp_allocator); ok {
+	if test_name, ok := os.lookup_env(
+		"ACTOD_TEST_RUN",
+		context.temp_allocator,
+	); ok {
 		success := run_single_test(test_name)
 		if success {
 			os.exit(0)
@@ -745,7 +1029,10 @@ run_integration_tests :: proc(t: ^testing.T) {
 		}
 	}
 
-	if node_cmd, ok := os.lookup_env("ACTOD_TEST_NODE", context.temp_allocator); ok {
+	if node_cmd, ok := os.lookup_env(
+		"ACTOD_TEST_NODE",
+		context.temp_allocator,
+	); ok {
 		start_parent_monitor()
 		run_node_role(node_cmd)
 		os.exit(0)

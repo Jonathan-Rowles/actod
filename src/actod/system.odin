@@ -31,10 +31,11 @@ Terminate :: struct {
 }
 
 Actor_Stopped :: struct {
-	child_pid:   PID,
-	reason:      Termination_Reason,
-	child_name:  string,
-	child_index: int,
+	child_pid:      PID,
+	reason:         Termination_Reason,
+	restart_policy: Restart_Policy,
+	child_name:     string,
+	child_index:    int,
 }
 
 Remove_Child :: struct {
@@ -75,14 +76,14 @@ Actor_Spawned_Broadcast :: struct {
 }
 
 Actor_Terminated_Broadcast :: struct {
-	pid:                     PID,
-	name:                    string,
-	reason:                  Termination_Reason,
-	source_incarnation:      u64,
-	source_seq:              u64,
-	ttl:                     u8,
+	pid:                      PID,
+	name:                     string,
+	reason:                   Termination_Reason,
+	source_incarnation:       u64,
+	source_seq:               u64,
+	ttl:                      u8,
 	inferred_from_disconnect: bool,
-	source_node_name:        string,
+	source_node_name:         string,
 }
 
 Remote_Spawn_Request :: struct {
@@ -151,9 +152,36 @@ Node_Actor_Data :: struct {
 }
 
 Node_Behaviour :: Actor_Behaviour(Node_Actor_Data) {
-	handle_message = handle_node_message,
-	init           = system_actor_init,
-	terminate      = terminate_system,
+	handle_message           = handle_node_message,
+	init                     = system_actor_init,
+	terminate                = terminate_system,
+	on_child_terminated      = node_child_terminated,
+	on_max_restarts_exceeded = node_child_exhausted_restarts,
+}
+
+@(private)
+node_child_exhausted_restarts :: proc(data: ^Node_Actor_Data, child_pid: PID) {
+	log.errorf(
+		"shutting the node down: PID %d is a child of the node, which has no supervisor to escalate to",
+		child_pid,
+	)
+	request_node_shutdown()
+}
+
+@(private)
+node_child_terminated :: proc(
+	data: ^Node_Actor_Data,
+	child_pid: PID,
+	reason: Termination_Reason,
+	will_restart: bool,
+) {
+	if child_pid != NODE.hot_reload_pid do return
+	if reason == .SHUTDOWN || reason == .KILLED do return
+	if NODE.shutting_down do return
+	log.errorf(
+		"the hot reload actor died (%v) and stays down: no further reloads will be applied",
+		reason,
+	)
 }
 
 @(private)
@@ -192,6 +220,7 @@ terminate_system :: proc(data: ^Node_Actor_Data) {
 
 Node_State :: struct {
 	pid:                      PID,
+	blocking_child_pid:       PID,
 	node_id:                  Node_ID,
 	next_node_id:             Node_ID,
 	name:                     string,
@@ -348,7 +377,11 @@ node_init :: proc(name: string, opts := NODE.config, loc := #caller_location) {
 
 	if opts.actor_slab_slots > 0 {
 		slot_size := actor_arena_slot_size(opts.actor_config)
-		if !slot_slab_init(&NODE.actor_slab, slot_size, u64(opts.actor_slab_slots)) {
+		if !slot_slab_init(
+			&NODE.actor_slab,
+			slot_size,
+			u64(opts.actor_slab_slots),
+		) {
 			log.warnf(
 				"node_init('%s'): could not reserve an actor slab of %d slots x %d B, falling back to a dedicated mapping per actor",
 				name,
@@ -356,7 +389,11 @@ node_init :: proc(name: string, opts := NODE.config, loc := #caller_location) {
 				slot_size,
 			)
 		}
-		if !slot_slab_init(&NODE.coro_slab, coro_slot_size(uint(opts.actor_config.coro_stack_size)), u64(opts.actor_slab_slots)) {
+		if !slot_slab_init(
+			&NODE.coro_slab,
+			coro_slot_size(uint(opts.actor_config.coro_stack_size)),
+			u64(opts.actor_slab_slots),
+		) {
 			log.warnf(
 				"node_init('%s'): could not reserve a coro slab of %d slots, falling back to a dedicated mapping per coroutine",
 				name,
@@ -368,8 +405,17 @@ node_init :: proc(name: string, opts := NODE.config, loc := #caller_location) {
 	worker_count := opts.worker_count
 	if worker_count == 0 do worker_count = threads_act.get_cpu_count()
 	worker_pool_init(worker_count)
+	init_timer_registry()
 
 	system_config := opts.actor_config
+	if system_config.supervision_strategy != .ONE_FOR_ONE {
+		log.warnf(
+			"node_init('%s'): the node actor itself supervises its children ONE_FOR_ONE, not %v. A strategy that terminates siblings cannot run on the actor that reaps them. The value still applies to every actor whose config defaults from this actor_config",
+			name,
+			system_config.supervision_strategy,
+		)
+		system_config.supervision_strategy = .ONE_FOR_ONE
+	}
 
 	system_children: [dynamic]SPAWN
 	append(&system_children, spawn_timer_child)
@@ -384,7 +430,14 @@ node_init :: proc(name: string, opts := NODE.config, loc := #caller_location) {
 	NODE.config.actor_config.children = nil
 	system_config.children = system_children
 
-	NODE.pid, NODE.started = spawn(name, Node_Actor_Data{name = NODE.name}, Node_Behaviour, system_config, 0, loc)
+	NODE.pid, NODE.started = spawn(
+		name,
+		Node_Actor_Data{name = NODE.name},
+		Node_Behaviour,
+		system_config,
+		0,
+		loc,
+	)
 	delete(system_children)
 	if !NODE.started do panic_at(loc, "node_init('%s'): the node actor could not be spawned", name)
 
@@ -398,7 +451,10 @@ node_init :: proc(name: string, opts := NODE.config, loc := #caller_location) {
 }
 
 send_node_msg :: proc(content: SYSTEM_MSG, loc := #caller_location) -> bool {
-	actor, ok := get_actor_from_pointer(get(&NODE.actor_registry, NODE.pid), true)
+	actor, ok := get_actor_from_pointer(
+		get(&NODE.actor_registry, NODE.pid),
+		true,
+	)
 	if !ok {
 		log.errorf(
 			"cannot deliver %v to the node actor: the node is not running, call node_init() first",
@@ -451,9 +507,20 @@ send_to_node_mailbox :: #force_inline proc(
 	msg.from = get_self_pid()
 	info := get_validated_message_info_ptr(T, loc)
 
-	alloc_err, attempted_size := create_message(&msg, &actor.pool, content, info)
+	alloc_err, attempted_size := create_message(
+		&msg,
+		&actor.pool,
+		content,
+		info,
+	)
 	if alloc_err != .OK {
-		report_alloc_error(alloc_err, attempted_size, &actor.pool, NODE.pid, loc)
+		report_alloc_error(
+			alloc_err,
+			attempted_size,
+			&actor.pool,
+			NODE.pid,
+			loc,
+		)
 		return false
 	}
 
@@ -477,6 +544,17 @@ send_to_node_mailbox :: #force_inline proc(
 handle_node_message :: proc(data: ^Node_Actor_Data, from: PID, msg: any) {
 	switch v in msg {
 	case Actor_Stopped:
+		if !is_local_pid(from) {
+			node_actor, _ := get_actor_from_pointer(
+				get(&NODE.actor_registry, NODE.pid),
+				true,
+			)
+			stopped := v
+			stopped.child_pid = from
+			handle_child_termination(node_actor, stopped)
+			return
+		}
+
 		if !valid(&NODE.actor_registry, from) {
 			log.errorf(
 				"ignoring Actor_Stopped from PID %v, which is not a valid handle (child '%s')",
@@ -496,7 +574,8 @@ handle_node_message :: proc(data: ^Node_Actor_Data, from: PID, msg: any) {
 			return
 		}
 
-		state_ptr := cast(^Actor_State)(uintptr(actor_ptr) + offset_of(Actor(int), state))
+		state_ptr := cast(^Actor_State)(uintptr(actor_ptr) +
+			offset_of(Actor(int), state))
 		current_state := sync.atomic_load(state_ptr)
 
 		if current_state == .THREAD_STOPPED || current_state == .STOPPING {
@@ -509,16 +588,28 @@ handle_node_message :: proc(data: ^Node_Actor_Data, from: PID, msg: any) {
 			)
 		}
 	case Remove_Child:
-		a, _ := get_actor_from_pointer(get(&NODE.actor_registry, NODE.pid), true)
+		a, _ := get_actor_from_pointer(
+			get(&NODE.actor_registry, NODE.pid),
+			true,
+		)
 		handle_remove_child(a, v)
 	case Add_Child:
-		a, _ := get_actor_from_pointer(get(&NODE.actor_registry, NODE.pid), true)
+		a, _ := get_actor_from_pointer(
+			get(&NODE.actor_registry, NODE.pid),
+			true,
+		)
 		handle_add_child(a, v)
 	case Set_Parent:
-		a, _ := get_actor_from_pointer(get(&NODE.actor_registry, NODE.pid), true)
+		a, _ := get_actor_from_pointer(
+			get(&NODE.actor_registry, NODE.pid),
+			true,
+		)
 		handle_set_parent(a, v)
 	case Get_Stats:
-		a, _ := get_actor_from_pointer(get(&NODE.actor_registry, NODE.pid), true)
+		a, _ := get_actor_from_pointer(
+			get(&NODE.actor_registry, NODE.pid),
+			true,
+		)
 		handle_get_stats_request(a, v)
 	case Terminate:
 		log.warnf(
@@ -532,7 +623,11 @@ handle_node_message :: proc(data: ^Node_Actor_Data, from: PID, msg: any) {
 			actor_origin(from),
 		)
 	case string:
-		log.debugf("node received a string message from %s: %s", actor_origin(from), v)
+		log.debugf(
+			"node received a string message from %s: %s",
+			actor_origin(from),
+			v,
+		)
 		err := send_message(from, "received message")
 		if err != .OK do log.warnf("node could not reply to %s: %v", actor_origin(from), err)
 	case:
@@ -545,6 +640,17 @@ handle_node_message :: proc(data: ^Node_Actor_Data, from: PID, msg: any) {
 }
 
 @(private)
+request_node_shutdown :: proc() {
+	sync.atomic_store(&NODE.shutting_down, true)
+	sync.atomic_sema_post(&NODE.signal_wake)
+	if NODE.blocking_child_pid != 0 do _ = terminate_actor(NODE.blocking_child_pid, .SHUTDOWN)
+}
+
+shutdown_requested :: proc() -> bool {
+	return sync.atomic_load(&NODE.shutting_down)
+}
+
+@(private)
 cleanup_terminated_actor :: proc(pid: PID, actor_ptr: rawptr) {
 	if _, active := get(&NODE.actor_registry, pid); !active do return
 
@@ -552,6 +658,7 @@ cleanup_terminated_actor :: proc(pid: PID, actor_ptr: rawptr) {
 
 	actor_typed := cast(^Actor(int))actor_ptr
 	sync.atomic_store(&actor_typed.stopped_closed, true)
+	free_spawn_signals(actor_typed)
 	if pid != NODE.pid do drain_stop_signals_to_node(actor_typed)
 
 	if sync.atomic_load(&NODE.shutting_down) {
@@ -562,7 +669,8 @@ cleanup_terminated_actor :: proc(pid: PID, actor_ptr: rawptr) {
 		return
 	}
 
-	state_ptr := cast(^Actor_State)(uintptr(actor_ptr) + offset_of(Actor(int), state))
+	state_ptr := cast(^Actor_State)(uintptr(actor_ptr) +
+		offset_of(Actor(int), state))
 	current := sync.atomic_load(state_ptr)
 
 	if current == .TERMINATED do return
@@ -599,7 +707,8 @@ cleanup_terminated_actor :: proc(pid: PID, actor_ptr: rawptr) {
 			}
 		} else {
 			sync.atomic_sema_post(
-				cast(^sync.Atomic_Sema)(uintptr(actor_ptr) + offset_of(Actor(int), wake_sema)),
+				cast(^sync.Atomic_Sema)(uintptr(actor_ptr) +
+					offset_of(Actor(int), wake_sema)),
 			)
 			cleanup_actor_thread(actor_ptr)
 		}
@@ -609,11 +718,16 @@ cleanup_terminated_actor :: proc(pid: PID, actor_ptr: rawptr) {
 
 	if !try_transition_state(state_ptr, .THREAD_STOPPED, .TERMINATED) do return
 
-	children_ptr := cast(^[dynamic]PID)(uintptr(actor_ptr) + offset_of(Actor(int), children))
+	children_ptr := cast(^[dynamic]PID)(uintptr(actor_ptr) +
+		offset_of(Actor(int), children))
 
 	if children_ptr != nil && len(children_ptr^) > 0 {
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-		child_pids := make([dynamic]PID, len(children_ptr^), context.temp_allocator)
+		child_pids := make(
+			[dynamic]PID,
+			len(children_ptr^),
+			context.temp_allocator,
+		)
 		copy(child_pids[:], children_ptr^[:])
 
 		for child_pid in child_pids {
@@ -652,8 +766,7 @@ shutdown_node :: proc(loc := #caller_location) {
 			"shutdown_node called from inside an actor: signalling shutdown and returning, the node will stop once this actor yields",
 			location = loc,
 		)
-		sync.atomic_store(&NODE.shutting_down, true)
-		sync.atomic_sema_post(&NODE.signal_wake)
+		request_node_shutdown()
 		return
 	}
 
@@ -676,7 +789,10 @@ shutdown_node :: proc(loc := #caller_location) {
 
 	system_actors := 1
 	if NODE.timer_pid != 0 do system_actors += 1
-	if !wait_for_actors_to_clear(max_remaining = system_actors, max_wait_ms = 1000) {
+	if !wait_for_actors_to_clear(
+		max_remaining = system_actors,
+		max_wait_ms = 1000,
+	) {
 		log.warnf(
 			"shutdown: %d actors were still alive after 1000 ms and are being torn down anyway",
 			num_used(&NODE.actor_registry) - system_actors,
@@ -720,9 +836,14 @@ send_terminate_to_active_actors_and_wait :: proc() {
 		if is_connection_actor(pid) do continue
 		if !is_local_pid(pid) do continue
 
-		actor_ptr, _, valid := get_valid_actor(pid, active_states, system_operation = true)
+		actor_ptr, _, valid := get_valid_actor(
+			pid,
+			active_states,
+			system_operation = true,
+		)
 		if valid {
-			parent_ptr := cast(^PID)(uintptr(actor_ptr) + offset_of(Actor(int), parent))
+			parent_ptr := cast(^PID)(uintptr(actor_ptr) +
+				offset_of(Actor(int), parent))
 			parent := parent_ptr^
 			if parent != 0 && parent != NODE.pid do continue
 			if terminate_actor(pid) do append(&actors_to_wait, pid)
@@ -745,7 +866,12 @@ terminate_connection_actors_and_wait :: proc() {
 	defer delete(conn_actors)
 
 	for i in 0 ..< MAX_NODES {
-		conn_pid := PID(sync.atomic_load_explicit(cast(^u64)&NODE.connection_actors[i], .Acquire))
+		conn_pid := PID(
+			sync.atomic_load_explicit(
+				cast(^u64)&NODE.connection_actors[i],
+				.Acquire,
+			),
+		)
 		if conn_pid != 0 && terminate_actor(conn_pid, .SHUTDOWN) do append(&conn_actors, conn_pid)
 	}
 
@@ -754,7 +880,12 @@ terminate_connection_actors_and_wait :: proc() {
 
 is_connection_actor :: proc(pid: PID) -> bool {
 	for i in 0 ..< MAX_NODES {
-		conn_pid := PID(sync.atomic_load_explicit(cast(^u64)&NODE.connection_actors[i], .Acquire))
+		conn_pid := PID(
+			sync.atomic_load_explicit(
+				cast(^u64)&NODE.connection_actors[i],
+				.Acquire,
+			),
+		)
 		if conn_pid != 0 && conn_pid == pid do return true
 	}
 	return false
@@ -789,6 +920,8 @@ reset_node_state :: proc() {
 	// NOTE: shutting_down stays true until node_init to prevent
 	// concurrent senders from accessing freed actor memory.
 	NODE.pid = 0
+	NODE.blocking_child_pid = 0
+	NODE.signal_wake = {}
 
 	NODE.observer_pid = {}
 	NODE.timer_pid = 0
@@ -888,7 +1021,11 @@ cleanup_actor_arena :: proc(actor_ptr: rawptr) {
 	pool_handle_ptr := cast(^^Pooled_Actor_Handle)(uintptr(actor_ptr) +
 		offset_of(Actor(int), pool_handle))
 	if pool_handle_ptr^ != nil && pool_handle_ptr^.co != nil {
-		if res := coro_release(pool_handle_ptr^.co, &pool_handle_ptr^.coro_slot, true); res != .Success {
+		if res := coro_release(
+			pool_handle_ptr^.co,
+			&pool_handle_ptr^.coro_slot,
+			true,
+		); res != .Success {
 			log.errorf(
 				"leaking the coroutine stack of a terminated actor: %s",
 				coro.result_description(res),
@@ -897,8 +1034,10 @@ cleanup_actor_arena :: proc(actor_ptr: rawptr) {
 		pool_handle_ptr^.co = nil
 	}
 
-	arena_ptr := cast(^Actor_Arena)(uintptr(actor_ptr) + offset_of(Actor(int), arena))
-	slot_ptr := cast(^u32)(uintptr(actor_ptr) + offset_of(Actor(int), arena_slot))
+	arena_ptr := cast(^Actor_Arena)(uintptr(actor_ptr) +
+		offset_of(Actor(int), arena))
+	slot_ptr := cast(^u32)(uintptr(actor_ptr) +
+		offset_of(Actor(int), arena_slot))
 	actor_arena_release(arena_ptr, slot_ptr)
 }
 
@@ -914,6 +1053,6 @@ is_system_actod_pid :: proc(pid: PID) -> bool {
 		pid == NODE.pid ||
 		pid == NODE.observer_pid ||
 		pid == NODE.timer_pid ||
-		pid == NODE.hot_reload_pid
+		pid == NODE.hot_reload_pid \
 	)
 }

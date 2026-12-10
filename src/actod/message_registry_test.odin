@@ -26,6 +26,8 @@ register_test_types :: proc() {
 	register_message_type(Test_Mixed_Union)
 	register_message_type(Test_Mixed_Bytes_Union)
 	register_message_type(Test_Outer_With_Union)
+	register_message_type(Test_Array_Message)
+	register_message_type(Test_Enum_Array_Message)
 
 	test_types_registered = true
 }
@@ -58,13 +60,37 @@ Test_Mixed_Var_Message :: struct {
 	c: string,
 }
 
+Test_Array_Item :: struct {
+	label: string,
+	n:     int,
+}
+
+Test_Array_Message :: struct {
+	id:    int,
+	items: [4]Test_Array_Item,
+}
+
+Test_Kind :: enum {
+	Alpha,
+	Beta,
+	Gamma,
+}
+
+Test_Enum_Array_Message :: struct {
+	by_kind: [Test_Kind]Test_Array_Item,
+}
+
 @(test)
 test_message_registration :: proc(t: ^testing.T) {
 	register_test_types()
 
 	info, ok := get_type_info_ptr(typeid_of(Test_Simple_Message))
 	testing.expect(t, ok, "Test_Simple_Message should be registered")
-	testing.expect(t, info.type_id == typeid_of(Test_Simple_Message), "Type ID mismatch")
+	testing.expect(
+		t,
+		info.type_id == typeid_of(Test_Simple_Message),
+		"Type ID mismatch",
+	)
 	testing.expect(t, info.deliver != nil, "Deliver proc should be set")
 }
 
@@ -80,7 +106,11 @@ test_raw_binary_serialization :: proc(t: ^testing.T) {
 
 		info, ok := get_type_info_ptr(typeid_of(Test_Simple_Message))
 		testing.expect(t, ok, "Type info should exist")
-		testing.expect(t, info.deliver != nil, "Deliver function should be set")
+		testing.expect(
+			t,
+			info.deliver != nil,
+			"Deliver function should be set",
+		)
 		testing.expect(
 			t,
 			.Has_Var_Fields not_in info.flags,
@@ -95,7 +125,11 @@ test_raw_binary_serialization :: proc(t: ^testing.T) {
 		)
 
 		reconstructed := (cast(^Test_Simple_Message)raw_data(raw_bytes))^
-		testing.expect(t, reconstructed.id == original.id, "Simple message id should match")
+		testing.expect(
+			t,
+			reconstructed.id == original.id,
+			"Simple message id should match",
+		)
 		testing.expect(
 			t,
 			reconstructed.value == original.value,
@@ -112,7 +146,11 @@ test_raw_binary_serialization :: proc(t: ^testing.T) {
 
 		info, ok := get_type_info_ptr(typeid_of(Test_Complex_Message))
 		testing.expect(t, ok, "Type info should exist")
-		testing.expect(t, info.deliver != nil, "Deliver function should be set")
+		testing.expect(
+			t,
+			info.deliver != nil,
+			"Deliver function should be set",
+		)
 		testing.expect(
 			t,
 			.Has_Var_Fields not_in info.flags,
@@ -122,7 +160,11 @@ test_raw_binary_serialization :: proc(t: ^testing.T) {
 		raw_bytes := mem.ptr_to_bytes(&original)
 		reconstructed := (cast(^Test_Complex_Message)raw_data(raw_bytes))^
 
-		testing.expect(t, reconstructed.id == original.id, "Complex message id should match")
+		testing.expect(
+			t,
+			reconstructed.id == original.id,
+			"Complex message id should match",
+		)
 		testing.expect(
 			t,
 			reconstructed.position[0] == original.position[0],
@@ -138,15 +180,31 @@ test_raw_binary_serialization :: proc(t: ^testing.T) {
 			reconstructed.position[2] == original.position[2],
 			"Position[2] should match",
 		)
-		testing.expect(t, reconstructed.flags == original.flags, "Flags should match")
+		testing.expect(
+			t,
+			reconstructed.flags == original.flags,
+			"Flags should match",
+		)
 	}
 
 	{
 		info, ok := get_type_info_ptr(typeid_of(Test_String_Message))
 		testing.expect(t, ok, "Type info should exist")
-		testing.expect(t, .Has_Var_Fields in info.flags, "Should detect strings in message type")
-		testing.expect(t, len(info.var_fields) == 2, "Should detect 2 variable fields")
-		testing.expect(t, info.deliver != nil, "Deliver function should be set")
+		testing.expect(
+			t,
+			.Has_Var_Fields in info.flags,
+			"Should detect strings in message type",
+		)
+		testing.expect(
+			t,
+			len(info.var_fields) == 2,
+			"Should detect 2 variable fields",
+		)
+		testing.expect(
+			t,
+			info.deliver != nil,
+			"Deliver function should be set",
+		)
 	}
 }
 
@@ -197,8 +255,16 @@ test_string_message_binary_format :: proc(t: ^testing.T) {
 		}
 	}
 
-	testing.expect(t, value.content == original.content, "Content should match")
-	testing.expect(t, value.description == original.description, "Description should match")
+	testing.expect(
+		t,
+		value.content == original.content,
+		"Content should match",
+	)
+	testing.expect(
+		t,
+		value.description == original.description,
+		"Description should match",
+	)
 	testing.expect(t, value.count == original.count, "Count should match")
 }
 
@@ -228,7 +294,11 @@ test_pod_payload_handling :: proc(t: ^testing.T) {
 		)
 
 		reconstructed := (cast(^Test_Simple_Message)raw_data(raw_bytes))^
-		testing.expect(t, reconstructed.id == original.id, "POD reconstructed id should match")
+		testing.expect(
+			t,
+			reconstructed.id == original.id,
+			"POD reconstructed id should match",
+		)
 		testing.expect(
 			t,
 			reconstructed.value == original.value,
@@ -253,7 +323,11 @@ test_pod_payload_handling :: proc(t: ^testing.T) {
 
 		raw_bytes := mem.ptr_to_bytes(&original)
 		reconstructed := (cast(^Test_Complex_Message)raw_data(raw_bytes))^
-		testing.expect(t, reconstructed.id == original.id, "POD reconstructed id should match")
+		testing.expect(
+			t,
+			reconstructed.id == original.id,
+			"POD reconstructed id should match",
+		)
 		testing.expect(
 			t,
 			reconstructed.position == original.position,
@@ -374,7 +448,11 @@ test_union_registration_flags :: proc(t: ^testing.T) {
 	{
 		info, ok := get_type_info_ptr(typeid_of(Test_Mixed_Union))
 		testing.expect(t, ok, "Test_Mixed_Union should be registered")
-		testing.expect(t, .Has_Unions in info.flags, "Mixed union should have Has_Unions flag")
+		testing.expect(
+			t,
+			.Has_Unions in info.flags,
+			"Mixed union should have Has_Unions flag",
+		)
 		testing.expect(
 			t,
 			.Has_Var_Fields not_in info.flags,
@@ -385,8 +463,16 @@ test_union_registration_flags :: proc(t: ^testing.T) {
 			len(info.var_fields) == 0,
 			"Union should have no top-level variable fields",
 		)
-		testing.expect(t, len(info.union_fields) == 1, "Should have exactly 1 union field entry")
-		testing.expect(t, len(info.union_fields[0].variants) == 2, "Should track 2 variants")
+		testing.expect(
+			t,
+			len(info.union_fields) == 1,
+			"Should have exactly 1 union field entry",
+		)
+		testing.expect(
+			t,
+			len(info.union_fields[0].variants) == 2,
+			"Should track 2 variants",
+		)
 
 		testing.expect(
 			t,
@@ -409,7 +495,11 @@ test_union_registration_flags :: proc(t: ^testing.T) {
 			.Has_Unions in info.flags,
 			"Mixed bytes union should have Has_Unions flag",
 		)
-		testing.expect(t, len(info.union_fields) == 1, "Should have exactly 1 union field entry")
+		testing.expect(
+			t,
+			len(info.union_fields) == 1,
+			"Should have exactly 1 union field entry",
+		)
 
 		testing.expect(
 			t,
@@ -436,8 +526,16 @@ test_union_struct_with_union_field :: proc(t: ^testing.T) {
 		.Has_Unions in info.flags,
 		"Struct with union field should have Has_Unions flag",
 	)
-	testing.expect(t, .Has_Var_Fields not_in info.flags, "Should not have top-level Has_Var_Fields")
-	testing.expect(t, len(info.union_fields) == 1, "Should have 1 union field entry")
+	testing.expect(
+		t,
+		.Has_Var_Fields not_in info.flags,
+		"Should not have top-level Has_Var_Fields",
+	)
+	testing.expect(
+		t,
+		len(info.union_fields) == 1,
+		"Should have 1 union field entry",
+	)
 }
 
 @(test)
@@ -549,7 +647,9 @@ test_union_bytes_variant_size :: proc(t: ^testing.T) {
 	info, _ := get_type_info_ptr(typeid_of(Test_Mixed_Bytes_Union))
 
 	{
-		value := Test_Mixed_Bytes_Union(Test_Bytes_Variant{data = data, tag = 7})
+		value := Test_Mixed_Bytes_Union(
+			Test_Bytes_Variant{data = data, tag = 7},
+		)
 		size := calculate_variable_data_size(&value, info)
 		testing.expect_value(t, size, 5)
 	}
@@ -573,8 +673,16 @@ test_byte_slice_message_binary_format :: proc(t: ^testing.T) {
 
 	info, ok := get_type_info_ptr(typeid_of(Test_Bytes_Message))
 	testing.expect(t, ok, "Test_Bytes_Message should be registered")
-	testing.expect(t, .Has_Var_Fields in info.flags, "Should detect byte slice as variable field")
-	testing.expect(t, len(info.var_fields) == 1, "Should detect 1 variable field")
+	testing.expect(
+		t,
+		.Has_Var_Fields in info.flags,
+		"Should detect byte slice as variable field",
+	)
+	testing.expect(
+		t,
+		len(info.var_fields) == 1,
+		"Should detect 1 variable field",
+	)
 
 	variable_size := calculate_variable_data_size(&original, info)
 	testing.expect_value(t, variable_size, 5)
@@ -592,14 +700,21 @@ test_byte_slice_message_binary_format :: proc(t: ^testing.T) {
 
 	value := (cast(^Test_Bytes_Message)raw_data(wire))^
 	storage: [128]byte
-	copied := copy_variable_data_from_payload(&storage[0], &value, wire, info, 0)
+	copied := copy_variable_data_from_payload(
+		&storage[0],
+		&value,
+		wire,
+		info,
+		0,
+	)
 	testing.expect(t, copied, "Variable data copy should succeed")
 	testing.expect_value(t, value.id, u64(7))
 	testing.expect(t, len(value.payload) == 5, "Payload length should survive")
 	testing.expect(
 		t,
 		uintptr(raw_data(value.payload)) >= uintptr(&storage[0]) &&
-		uintptr(raw_data(value.payload)) < uintptr(&storage[0]) + size_of(storage),
+		uintptr(raw_data(value.payload)) <
+			uintptr(&storage[0]) + size_of(storage),
 		"Byte slice should be re-based into receive storage",
 	)
 	for b, i in blob {
@@ -613,10 +728,26 @@ test_mixed_var_fields_declaration_order :: proc(t: ^testing.T) {
 
 	info, ok := get_type_info_ptr(typeid_of(Test_Mixed_Var_Message))
 	testing.expect(t, ok, "Test_Mixed_Var_Message should be registered")
-	testing.expect(t, len(info.var_fields) == 3, "Should track 3 variable fields")
-	testing.expect_value(t, info.var_fields[0].offset, offset_of(Test_Mixed_Var_Message, a))
-	testing.expect_value(t, info.var_fields[1].offset, offset_of(Test_Mixed_Var_Message, b))
-	testing.expect_value(t, info.var_fields[2].offset, offset_of(Test_Mixed_Var_Message, c))
+	testing.expect(
+		t,
+		len(info.var_fields) == 3,
+		"Should track 3 variable fields",
+	)
+	testing.expect_value(
+		t,
+		info.var_fields[0].offset,
+		offset_of(Test_Mixed_Var_Message, a),
+	)
+	testing.expect_value(
+		t,
+		info.var_fields[1].offset,
+		offset_of(Test_Mixed_Var_Message, b),
+	)
+	testing.expect_value(
+		t,
+		info.var_fields[2].offset,
+		offset_of(Test_Mixed_Var_Message, c),
+	)
 
 	blob := []byte{9, 8, 7}
 	original := Test_Mixed_Var_Message {
@@ -635,7 +766,11 @@ test_mixed_var_fields_declaration_order :: proc(t: ^testing.T) {
 	testing.expect(t, dst.a == "first", "a should deep-copy")
 	testing.expect(t, dst.c == "third", "c should deep-copy")
 	testing.expect(t, len(dst.b) == 3, "b length should survive")
-	testing.expect(t, dst.b[0] == 9 && dst.b[1] == 8 && dst.b[2] == 7, "b should deep-copy")
+	testing.expect(
+		t,
+		dst.b[0] == 9 && dst.b[1] == 8 && dst.b[2] == 7,
+		"b should deep-copy",
+	)
 
 	testing.expect(
 		t,
@@ -673,6 +808,89 @@ test_payload_truncated_var_data_rejected :: proc(t: ^testing.T) {
 
 	value := (cast(^Test_Bytes_Message)raw_data(wire))^
 	storage: [128]byte
-	copied := copy_variable_data_from_payload(&storage[0], &value, wire, info, 0)
+	copied := copy_variable_data_from_payload(
+		&storage[0],
+		&value,
+		wire,
+		info,
+		0,
+	)
 	testing.expect(t, !copied, "Truncated payload must be rejected")
+}
+
+@(test)
+test_array_every_element_gets_a_var_field :: proc(t: ^testing.T) {
+	register_test_types()
+
+	info, ok := get_type_info_ptr(typeid_of(Test_Array_Message))
+	testing.expect(t, ok, "Test_Array_Message should be registered")
+	testing.expect_value(t, len(info.var_fields), 4)
+	for i in 0 ..< min(len(info.var_fields), 4) {
+		expected :=
+			offset_of(Test_Array_Message, items) +
+			uintptr(i * size_of(Test_Array_Item)) +
+			offset_of(Test_Array_Item, label)
+		testing.expect_value(t, info.var_fields[i].offset, expected)
+	}
+
+	original := Test_Array_Message {
+		id = 7,
+	}
+	original.items[0].label = "zero"
+	original.items[3].label = "three"
+
+	testing.expect_value(t, calculate_variable_data_size(&original, info), 9)
+
+	storage: [256]byte
+	dst := original
+	copy_variable_data(&storage[0], &dst, &original, info, 0)
+
+	testing.expect(
+		t,
+		dst.items[0].label == "zero",
+		"element 0 should deep-copy",
+	)
+	testing.expect(
+		t,
+		dst.items[3].label == "three",
+		"element 3 should deep-copy",
+	)
+	element_3 := uintptr(raw_data(dst.items[3].label))
+	testing.expect(
+		t,
+		element_3 >= uintptr(&storage[0]) &&
+		element_3 < uintptr(&storage[0]) + len(storage),
+		"element 3 must point into the receiver's copy, not the sender's memory",
+	)
+}
+
+@(test)
+test_enumerated_array_elements_get_var_fields :: proc(t: ^testing.T) {
+	register_test_types()
+
+	info, ok := get_type_info_ptr(typeid_of(Test_Enum_Array_Message))
+	testing.expect(t, ok, "Test_Enum_Array_Message should be registered")
+	testing.expect_value(t, len(info.var_fields), 3)
+
+	original: Test_Enum_Array_Message
+	original.by_kind[.Gamma].label = "gamma"
+
+	testing.expect_value(t, calculate_variable_data_size(&original, info), 5)
+
+	storage: [256]byte
+	dst := original
+	copy_variable_data(&storage[0], &dst, &original, info, 0)
+
+	testing.expect(
+		t,
+		dst.by_kind[.Gamma].label == "gamma",
+		"enumerated element should deep-copy",
+	)
+	gamma := uintptr(raw_data(dst.by_kind[.Gamma].label))
+	testing.expect(
+		t,
+		gamma >= uintptr(&storage[0]) &&
+		gamma < uintptr(&storage[0]) + len(storage),
+		"enumerated element must point into the receiver's copy",
+	)
 }

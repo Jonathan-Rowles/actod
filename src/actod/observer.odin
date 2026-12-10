@@ -114,14 +114,7 @@ Observer_Behaviour := Actor_Behaviour(Observer_Data) {
 
 @(private)
 spawn_observer_child :: proc(_name: string, parent_pid: PID) -> (PID, bool) {
-	pid, ok := start_observer(NODE.config.observer_interval)
-	if !ok {
-		panic_at(
-			NODE.config.loc,
-			"node startup failed: the observer actor could not be spawned, disable it with enable_observer = false in make_node_config if it is not needed",
-		)
-	}
-	return pid, ok
+	return start_observer(NODE.config.observer_interval)
 }
 
 @(private)
@@ -152,7 +145,8 @@ handle_observer_message :: proc(data: ^Observer_Data, from: PID, msg: any) {
 			}
 			data.active_stats[stats.pid] = stats
 		}
-		data.total_actors_monitored = len(data.active_stats) + len(data.terminated_stats)
+		data.total_actors_monitored =
+			len(data.active_stats) + len(data.terminated_stats)
 
 	case Set_Collection_Interval:
 		if data.auto_collect do cancel_timer(data.collection_timer_id)
@@ -336,7 +330,8 @@ start_observer :: proc(
 	bool,
 ) {
 	context.logger = diagnostic_logger(context.logger)
-	if NODE.observer_pid != {} {
+	if NODE.observer_pid != {} &&
+	   valid(&NODE.actor_registry, NODE.observer_pid) {
 		log.warnf(
 			"Observer already started with PID %v, this start_observer call had no effect and the existing observer was returned",
 			NODE.observer_pid,
@@ -378,7 +373,10 @@ start_observer :: proc(
 	NODE.observer_pid = pid
 
 	if collection_interval > 0 {
-		_ = send_message(NODE.observer_pid, Set_Collection_Interval{interval = collection_interval})
+		_ = send_message(
+			NODE.observer_pid,
+			Set_Collection_Interval{interval = collection_interval},
+		)
 	}
 
 	return pid, ok
@@ -412,7 +410,10 @@ stop_observer :: proc() {
 }
 
 @(private)
-log_observer_not_started :: proc(proc_name: string, loc: runtime.Source_Code_Location) {
+log_observer_not_started :: proc(
+	proc_name: string,
+	loc: runtime.Source_Code_Location,
+) {
 	context.logger = diagnostic_logger(context.logger)
 	log.errorf(
 		"%s failed: the observer is not running, start it with start_observer",
@@ -438,7 +439,11 @@ log_observer_send_failed :: proc(
 }
 
 @(private)
-observer_request :: proc(msg: $T, proc_name: string, loc: runtime.Source_Code_Location) -> bool {
+observer_request :: proc(
+	msg: $T,
+	proc_name: string,
+	loc: runtime.Source_Code_Location,
+) -> bool {
 	if NODE.observer_pid == {} {
 		log_observer_not_started(proc_name, loc)
 		return false
@@ -449,7 +454,11 @@ observer_request :: proc(msg: $T, proc_name: string, loc: runtime.Source_Code_Lo
 }
 
 trigger_stats_collection :: proc(loc := #caller_location) -> bool {
-	return observer_request(Trigger_Collection{}, "trigger_stats_collection", loc)
+	return observer_request(
+		Trigger_Collection{},
+		"trigger_stats_collection",
+		loc,
+	)
 }
 
 @(require_results)

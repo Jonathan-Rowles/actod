@@ -199,6 +199,10 @@ await_signal :: proc() {
 	actod.await_signal()
 }
 
+shutdown_requested :: proc() -> bool {
+	return actod.shutdown_requested()
+}
+
 sim_pump :: proc() -> bool {
 	return actod.sim_pump()
 }
@@ -253,7 +257,15 @@ spawn_sized :: proc(
 	PID,
 	bool,
 ) {
-	return actod.spawn_sized(name, data, behaviour, MAILBOX_SIZE, opts, parent_pid, loc)
+	return actod.spawn_sized(
+		name,
+		data,
+		behaviour,
+		MAILBOX_SIZE,
+		opts,
+		parent_pid,
+		loc,
+	)
 }
 
 // One name for both variants:
@@ -294,7 +306,14 @@ spawn_child_sized :: proc(
 	PID,
 	bool,
 ) {
-	return actod.spawn_child_sized(name, data, behaviour, MAILBOX_SIZE, opts, loc)
+	return actod.spawn_child_sized(
+		name,
+		data,
+		behaviour,
+		MAILBOX_SIZE,
+		opts,
+		loc,
+	)
 }
 
 spawn_child :: proc {
@@ -339,7 +358,14 @@ spawn_remote :: proc(
 	PID,
 	bool,
 ) {
-	return actod.spawn_remote(spawn_func_name, actor_name, target_node, parent_pid, timeout, loc)
+	return actod.spawn_remote(
+		spawn_func_name,
+		actor_name,
+		target_node,
+		parent_pid,
+		timeout,
+		loc,
+	)
 }
 
 // Sending messages
@@ -452,7 +478,10 @@ ask :: proc(
 // token. Returns NOT_ASKED when the current message is not an ask. Valid only during
 // handle_message, like the message payload itself.
 @(require_results)
-reply :: proc(content: $T, loc: runtime.Source_Code_Location = #caller_location) -> Send_Error {
+reply :: proc(
+	content: $T,
+	loc: runtime.Source_Code_Location = #caller_location,
+) -> Send_Error {
 	return actod.reply(content, loc)
 }
 
@@ -609,7 +638,13 @@ adopt_child :: proc(
 	child_spawn: SPAWN,
 	loc: runtime.Source_Code_Location = #caller_location,
 ) -> bool {
-	return actod.add_child_existing(parent, existing_child, child_spawn, 0, loc)
+	return actod.add_child_existing(
+		parent,
+		existing_child,
+		child_spawn,
+		0,
+		loc,
+	)
 }
 
 @(require_results)
@@ -659,7 +694,10 @@ unsubscribe_type :: proc(
 
 // Broadcast a message to all subscribers of the current actor's type.
 // Must be called from within a typed actor (actor_type set on behaviour).
-broadcast :: proc(msg: $T, loc: runtime.Source_Code_Location = #caller_location) {
+broadcast :: proc(
+	msg: $T,
+	loc: runtime.Source_Code_Location = #caller_location,
+) {
 	actod.broadcast(msg, loc)
 }
 
@@ -690,7 +728,11 @@ unsubscribe_topic :: proc(
 }
 
 // Deliver a message to all current subscribers of the topic.
-publish :: proc(topic: ^Topic, msg: $T, loc: runtime.Source_Code_Location = #caller_location) {
+publish :: proc(
+	topic: ^Topic,
+	msg: $T,
+	loc: runtime.Source_Code_Location = #caller_location,
+) {
 	actod.publish(topic, msg, loc)
 }
 
@@ -760,7 +802,9 @@ stop_observer :: proc() {
 	actod.stop_observer()
 }
 
-trigger_stats_collection :: proc(loc: runtime.Source_Code_Location = #caller_location) -> bool {
+trigger_stats_collection :: proc(
+	loc: runtime.Source_Code_Location = #caller_location,
+) -> bool {
 	return actod.trigger_stats_collection(loc)
 }
 

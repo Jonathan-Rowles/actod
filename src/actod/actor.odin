@@ -14,11 +14,13 @@ import "core:time"
 
 DEFAULT_MAIL_BOX_SIZE :: #config(ACTOD_MAILBOX_SIZE, 32)
 #assert(
-	DEFAULT_MAIL_BOX_SIZE > 0 && (DEFAULT_MAIL_BOX_SIZE & (DEFAULT_MAIL_BOX_SIZE - 1)) == 0,
+	DEFAULT_MAIL_BOX_SIZE > 0 &&
+	(DEFAULT_MAIL_BOX_SIZE & (DEFAULT_MAIL_BOX_SIZE - 1)) == 0,
 	"-define:ACTOD_MAILBOX_SIZE must be a power of two",
 )
 SEND_RETRY_DELAY :: 1 * time.Microsecond
-SEND_STALL_TIMEOUT :: #config(ACTOD_SEND_STALL_TIMEOUT_MS, 100) * time.Millisecond
+SEND_STALL_TIMEOUT ::
+	#config(ACTOD_SEND_STALL_TIMEOUT_MS, 100) * time.Millisecond
 SEND_MAX_BLOCK_TIMEOUT :: 100 * time.Millisecond
 THREAD_SEND_SPIN_TRIES :: 4096
 BATCH_SIZE :: LOCAL_MAILBOX_SIZE
@@ -95,7 +97,12 @@ Actor_Behaviour :: struct($T: typeid) {
 		reason: Termination_Reason,
 		will_restart: bool,
 	),
-	on_child_restarted:       proc(data: ^T, old_pid: PID, new_pid: PID, restart_count: int),
+	on_child_restarted:       proc(
+		data: ^T,
+		old_pid: PID,
+		new_pid: PID,
+		restart_count: int,
+	),
 	on_max_restarts_exceeded: proc(data: ^T, child_pid: PID),
 }
 
@@ -106,6 +113,7 @@ Restart_Info :: struct {
 	first_restart:        time.Time,
 	last_restart:         time.Time,
 	child_index:          int,
+	spawn_func:           SPAWN,
 	spawn_func_name_hash: u64,
 	node_id:              Node_ID,
 }
@@ -117,11 +125,17 @@ STOP_SIGNAL_NAME_CAP :: 64
 STOP_SIGNAL_CHAIN_BOUND :: 1 << 24
 
 Stop_Signal :: struct {
-	next:     rawptr,
-	pid:      PID,
-	reason:   Termination_Reason,
-	name_len: int,
-	name_buf: [STOP_SIGNAL_NAME_CAP]u8,
+	next:           rawptr,
+	pid:            PID,
+	reason:         Termination_Reason,
+	restart_policy: Restart_Policy,
+	name_len:       int,
+	name_buf:       [STOP_SIGNAL_NAME_CAP]u8,
+}
+
+Spawn_Signal :: struct {
+	next: rawptr,
+	pid:  PID,
 }
 
 Actor :: struct($T: typeid) #align (CACHE_LINE_SIZE) {
@@ -147,11 +161,12 @@ Actor :: struct($T: typeid) #align (CACHE_LINE_SIZE) {
 	parent:             PID,
 	name:               string,
 	thread:             ^thread.Thread,
-	restart_info:       Restart_Info,
 	termination_reason: Termination_Reason,
 	spawn_loc:          runtime.Source_Code_Location,
 	stop_signal:        Stop_Signal,
 	stopped_head:       rawptr,
+	spawned_head:       rawptr,
+	children_lock:      sync.Mutex,
 	stopped_closed:     bool,
 	blocking:           bool,
 	system_drops:       u64,
@@ -168,25 +183,25 @@ Panic_Jmp_Buf :: struct #align (16) {
 
 @(private)
 Actor_Context :: struct {
-	pid:                 PID,
-	name:                string,
+	pid:                    PID,
+	name:                   string,
 	panic_teardown_started: bool,
-	panic_recovery_done: bool,
-	panic_jmp_buf:       Panic_Jmp_Buf,
-	panic_message:       [PANIC_MESSAGE_BUF_SIZE]u8,
-	panic_message_len:   int,
-	panic_location:      runtime.Source_Code_Location,
-	subscriptions:       [dynamic]Subscription,
-	topic_subscriptions: [dynamic]Topic_Subscription,
-	pending_asks:        map[u64]u32,
-	timer_asks:          map[u32]u64,
-	next_ask_token:      u64,
-	current_ask_token:   u64,
-	current_ask_from:    PID,
-	current_reply_token: u64,
-	ask_dirty:           bool,
-	used_timers:         bool,
-	stats:               struct {
+	panic_recovery_done:    bool,
+	panic_jmp_buf:          Panic_Jmp_Buf,
+	panic_message:          [PANIC_MESSAGE_BUF_SIZE]u8,
+	panic_message_len:      int,
+	panic_location:         runtime.Source_Code_Location,
+	subscriptions:          [dynamic]Subscription,
+	topic_subscriptions:    [dynamic]Topic_Subscription,
+	pending_asks:           map[u64]u32,
+	timer_asks:             map[u32]u64,
+	next_ask_token:         u64,
+	current_ask_token:      u64,
+	current_ask_from:       PID,
+	current_reply_token:    u64,
+	ask_dirty:              bool,
+	used_timers:            bool,
+	stats:                  struct {
 		received_list:     [dynamic]PID,
 		sent_list:         [dynamic]PID,
 		messages_received: u64,
@@ -197,19 +212,25 @@ Actor_Context :: struct {
 		received_from:     map[PID]u64,
 		sent_to:           map[PID]u64,
 	},
-	logger_data:         Actor_Logger_Data,
+	logger_data:            Actor_Logger_Data,
 }
 
 ARENA_COMMIT_SIZE :: mem.Kilobyte * 64
 ARENA_FIXED_OVERHEAD :: mem.Kilobyte * 64
 
 @(private)
-actor_arena_reserve :: proc(data_size: int, mailbox_size: int, opts: Actor_Config) -> uint {
+actor_arena_reserve :: proc(
+	data_size: int,
+	mailbox_size: int,
+	opts: Actor_Config,
+) -> uint {
 	max_pages := pool_max_pages(mailbox_size)
 	pool_pages := max_pages * opts.page_size
 	pool_bookkeeping :=
-		next_power_of_two(max_pages) * size_of(Pool_Entry) + max_pages * size_of(rawptr)
-	mailbox_bytes := (mailbox_size + SYSTEM_MAILBOX_SIZE) * size_of(Entry(Message))
+		next_power_of_two(max_pages) * size_of(Pool_Entry) +
+		max_pages * size_of(rawptr)
+	mailbox_bytes :=
+		(mailbox_size + SYSTEM_MAILBOX_SIZE) * size_of(Entry(Message))
 	local_bytes := size_of([LOCAL_MAILBOX_SIZE]Message)
 	static_worst :=
 		data_size +
@@ -236,7 +257,11 @@ actor_arena_slot_size :: proc(opts: Actor_Config) -> uint {
 }
 
 @(private)
-reconstruct_msg :: #force_inline proc(msg: ^Message, data: ^any, header: ^^Type_Header) {
+reconstruct_msg :: #force_inline proc(
+	msg: ^Message,
+	data: ^any,
+	header: ^^Type_Header,
+) {
 	if msg.content == nil {
 		data.data = &msg.inline_data
 		data.id = msg.inline_type
@@ -256,21 +281,44 @@ reconstruct_msg :: #force_inline proc(msg: ^Message, data: ^any, header: ^^Type_
 }
 
 @(require_results)
-send_self :: #force_inline proc(content: $T, loc := #caller_location) -> Send_Error {
+send_self :: #force_inline proc(
+	content: $T,
+	loc := #caller_location,
+) -> Send_Error {
 	when ODIN_TEST {if r, ok := ti.intercept_send_self(content); ok do return Send_Error(r)}
 	v := content
 	info := get_validated_message_info_ptr(T, loc)
-	CLASS :: Msg_Class.System when intrinsics.type_is_variant_of(SYSTEM_MSG, T) else Msg_Class.User
+	CLASS ::
+		Msg_Class.System when intrinsics.type_is_variant_of(
+			SYSTEM_MSG,
+			T,
+		) else Msg_Class.User
 	return send_self_impl(&v, size_of(T), typeid_of(T), info, CLASS, loc)
 }
 
 @(require_results)
-send_message :: #force_inline proc(to: PID, content: $T, loc := #caller_location) -> Send_Error {
+send_message :: #force_inline proc(
+	to: PID,
+	content: $T,
+	loc := #caller_location,
+) -> Send_Error {
 	when ODIN_TEST {if r, ok := ti.intercept_send_message(u64(to), content); ok do return Send_Error(r)}
 	v := content
 	info := get_validated_message_info_ptr(T, loc)
-	CLASS :: Msg_Class.System when intrinsics.type_is_variant_of(SYSTEM_MSG, T) else Msg_Class.User
-	return send_message_impl(to, &v, size_of(T), typeid_of(T), info, CLASS, loc)
+	CLASS ::
+		Msg_Class.System when intrinsics.type_is_variant_of(
+			SYSTEM_MSG,
+			T,
+		) else Msg_Class.User
+	return send_message_impl(
+		to,
+		&v,
+		size_of(T),
+		typeid_of(T),
+		info,
+		CLASS,
+		loc,
+	)
 }
 
 // Send message by actor name. Supports both local and remote actors.
@@ -281,7 +329,11 @@ send_message :: #force_inline proc(to: PID, content: $T, loc := #caller_location
 // For dynamic node/actor names, use send_to(actor, node, msg) instead.
 // For performance with known PIDs, use send_message(to: PID, content) instead.
 @(require_results)
-send_message_name :: proc(to: string, content: $T, loc := #caller_location) -> Send_Error {
+send_message_name :: proc(
+	to: string,
+	content: $T,
+	loc := #caller_location,
+) -> Send_Error {
 	context.logger = diagnostic_logger(context.logger)
 	when ODIN_TEST {if r, ok := ti.intercept_send_message_name(to, content); ok do return Send_Error(r)}
 
@@ -341,21 +393,49 @@ send_to :: proc(
 }
 
 @(require_results)
-send_message_to_children :: #force_inline proc(content: $T, loc := #caller_location) -> Send_Error {
+send_message_to_children :: #force_inline proc(
+	content: $T,
+	loc := #caller_location,
+) -> Send_Error {
 	when ODIN_TEST {if r, ok := ti.intercept_send_message_to_children(content); ok do return Send_Error(r)}
 	v := content
 	info := get_validated_message_info_ptr(T, loc)
-	CLASS :: Msg_Class.System when intrinsics.type_is_variant_of(SYSTEM_MSG, T) else Msg_Class.User
-	return send_message_to_children_impl(&v, size_of(T), typeid_of(T), info, CLASS, loc)
+	CLASS ::
+		Msg_Class.System when intrinsics.type_is_variant_of(
+			SYSTEM_MSG,
+			T,
+		) else Msg_Class.User
+	return send_message_to_children_impl(
+		&v,
+		size_of(T),
+		typeid_of(T),
+		info,
+		CLASS,
+		loc,
+	)
 }
 
 @(require_results)
-send_message_to_parent :: #force_inline proc(content: $T, loc := #caller_location) -> Send_Error {
+send_message_to_parent :: #force_inline proc(
+	content: $T,
+	loc := #caller_location,
+) -> Send_Error {
 	when ODIN_TEST {if r, ok := ti.intercept_send_message_to_parent(content); ok do return Send_Error(r)}
 	v := content
 	info := get_validated_message_info_ptr(T, loc)
-	CLASS :: Msg_Class.System when intrinsics.type_is_variant_of(SYSTEM_MSG, T) else Msg_Class.User
-	return send_message_to_parent_impl(&v, size_of(T), typeid_of(T), info, CLASS, loc)
+	CLASS ::
+		Msg_Class.System when intrinsics.type_is_variant_of(
+			SYSTEM_MSG,
+			T,
+		) else Msg_Class.User
+	return send_message_to_parent_impl(
+		&v,
+		size_of(T),
+		typeid_of(T),
+		info,
+		CLASS,
+		loc,
+	)
 }
 
 @(private)
@@ -410,9 +490,13 @@ retry_local_send_loop :: proc(
 		}
 		if target.local_write - target.local_read < LOCAL_MAILBOX_SIZE {
 			ensure_local_buf(target)
-			target.local_buf[target.local_write & (LOCAL_MAILBOX_SIZE - 1)] = msg
+			target.local_buf[target.local_write & (LOCAL_MAILBOX_SIZE - 1)] =
+				msg
 			target.local_write += 1
-			if !sync.atomic_load_explicit(&target.pool_handle.in_ready_queue, .Relaxed) {
+			if !sync.atomic_load_explicit(
+				&target.pool_handle.in_ready_queue,
+				.Relaxed,
+			) {
 				wake_actor(target)
 			}
 			handle_set_message_stats(msg.from, to)
@@ -470,7 +554,10 @@ push_to_mailbox :: #force_inline proc(
 			ensure_local_buf(actor)
 			actor.local_buf[actor.local_write & (LOCAL_MAILBOX_SIZE - 1)] = msg
 			actor.local_write += 1
-			if !sync.atomic_load_explicit(&actor.pool_handle.in_ready_queue, .Relaxed) {
+			if !sync.atomic_load_explicit(
+				&actor.pool_handle.in_ready_queue,
+				.Relaxed,
+			) {
 				wake_actor(actor)
 			}
 			handle_set_message_stats(msg.from, to)
@@ -486,7 +573,17 @@ push_to_mailbox :: #force_inline proc(
 	}
 
 	blocked_msg := msg
-	return send_user_backpressure(to, &blocked_msg, true, nil, 0, nil, nil, 0, loc)
+	return send_user_backpressure(
+		to,
+		&blocked_msg,
+		true,
+		nil,
+		0,
+		nil,
+		nil,
+		0,
+		loc,
+	)
 }
 
 @(private)
@@ -553,8 +650,21 @@ send :: #force_inline proc(
 ) -> Send_Error {
 	v := content
 	info := get_validated_message_info_ptr(T, loc)
-	CLASS :: Msg_Class.System when intrinsics.type_is_variant_of(SYSTEM_MSG, T) else Msg_Class.User
-	return send_to_actor_impl(to, actor, &v, size_of(T), typeid_of(T), info, CLASS, loc)
+	CLASS ::
+		Msg_Class.System when intrinsics.type_is_variant_of(
+			SYSTEM_MSG,
+			T,
+		) else Msg_Class.User
+	return send_to_actor_impl(
+		to,
+		actor,
+		&v,
+		size_of(T),
+		typeid_of(T),
+		info,
+		CLASS,
+		loc,
+	)
 }
 
 @(require_results)
@@ -577,7 +687,8 @@ terminate_actor :: proc(
 
 	if actor_ptr == nil do return true
 
-	state_ptr := cast(^Actor_State)(uintptr(actor_ptr) + offset_of(Actor(int), state))
+	state_ptr := cast(^Actor_State)(uintptr(actor_ptr) +
+		offset_of(Actor(int), state))
 	state := sync.atomic_load(state_ptr)
 	if state == .STOPPING || state == .THREAD_STOPPED || state == .TERMINATED do return true
 
@@ -606,13 +717,23 @@ terminate_actor :: proc(
 
 // Dynamically add a child to a supervisor
 @(require_results)
-add_child :: proc(parent: PID, child_spawn: SPAWN, loc := #caller_location) -> bool {
+add_child :: proc(
+	parent: PID,
+	child_spawn: SPAWN,
+	loc := #caller_location,
+) -> bool {
 	context.logger = diagnostic_logger(context.logger)
 	if child_spawn == nil {
-		panic_at(loc, "add_child(parent=%v): child_spawn must not be nil", parent)
+		panic_at(
+			loc,
+			"add_child(parent=%v): child_spawn must not be nil",
+			parent,
+		)
 	}
 
-	parent_actor, ok := get_actor_from_pointer(get(&NODE.actor_registry, parent))
+	parent_actor, ok := get_actor_from_pointer(
+		get(&NODE.actor_registry, parent),
+	)
 	if !ok {
 		log.errorf(
 			"add_child failed: parent %v is not a live actor (never spawned, already terminated, or a stale PID)",
@@ -662,7 +783,9 @@ add_child_existing :: proc(
 		)
 	}
 
-	parent_actor, ok := get_actor_from_pointer(get(&NODE.actor_registry, parent))
+	parent_actor, ok := get_actor_from_pointer(
+		get(&NODE.actor_registry, parent),
+	)
 	if !ok {
 		log.errorf(
 			"add_child_existing failed: parent %v is not a live actor (never spawned, already terminated, or a stale PID)",
@@ -694,9 +817,15 @@ add_child_existing :: proc(
 
 // Remove a child from a supervisor
 @(require_results)
-remove_child :: proc(parent: PID, child: PID, loc := #caller_location) -> bool {
+remove_child :: proc(
+	parent: PID,
+	child: PID,
+	loc := #caller_location,
+) -> bool {
 	context.logger = diagnostic_logger(context.logger)
-	parent_actor, ok := get_actor_from_pointer(get(&NODE.actor_registry, parent))
+	parent_actor, ok := get_actor_from_pointer(
+		get(&NODE.actor_registry, parent),
+	)
 	if !ok {
 		log.errorf(
 			"remove_child(child=%v) failed: parent %v is not a live actor",
@@ -727,17 +856,23 @@ remove_child :: proc(parent: PID, child: PID, loc := #caller_location) -> bool {
 
 // Get list of children for an actor
 get_children :: proc(parent: PID) -> []PID {
-	parent_actor, ok := get_actor_from_pointer(get(&NODE.actor_registry, parent))
+	parent_actor, ok := get_actor_from_pointer(
+		get(&NODE.actor_registry, parent),
+	)
 	if !ok do return nil
 
 	// Return a copy to avoid external modifications
+	sync.mutex_lock(&parent_actor.children_lock)
+	defer sync.mutex_unlock(&parent_actor.children_lock)
 	result := make([]PID, len(parent_actor.children))
 	copy(result, parent_actor.children[:])
 	return result
 }
 
 get_parent_pid :: proc() -> PID {
-	actor, ok := get_actor_from_pointer(get(&NODE.actor_registry, get_self_pid()))
+	actor, ok := get_actor_from_pointer(
+		get(&NODE.actor_registry, get_self_pid()),
+	)
 	if !ok do return 0
 	return actor.parent
 }
@@ -789,7 +924,10 @@ get_self_pid :: #force_inline proc() -> PID {
 	return pack_pid(Handle{idx = 0, gen = 0, actor_type = 0}, NODE.node_id)
 }
 
-self_terminate :: proc(reason: Termination_Reason = .NORMAL, loc := #caller_location) -> bool {
+self_terminate :: proc(
+	reason: Termination_Reason = .NORMAL,
+	loc := #caller_location,
+) -> bool {
 	when ODIN_TEST {if ti.intercept_self_terminate(ti.Termination_Reason(reason)) do return true}
 
 	if current_actor_context == nil {
@@ -805,7 +943,11 @@ self_terminate :: proc(reason: Termination_Reason = .NORMAL, loc := #caller_loca
 
 
 @(require_results)
-rename_actor :: proc(pid: PID, new_name: string, loc := #caller_location) -> bool {
+rename_actor :: proc(
+	pid: PID,
+	new_name: string,
+	loc := #caller_location,
+) -> bool {
 	context.logger = diagnostic_logger(context.logger)
 	when ODIN_TEST {if ti.intercept_rename_actor(u64(pid), new_name) do return true}
 
@@ -898,7 +1040,13 @@ send_from_payload :: #force_inline proc(
 	msg: Message
 	msg.from = from_pid
 
-	alloc_err, attempted_size := create_message_from_payload(&msg, &actor.pool, payload, info, token)
+	alloc_err, attempted_size := create_message_from_payload(
+		&msg,
+		&actor.pool,
+		payload,
+		info,
+		token,
+	)
 	if alloc_err != .OK do return report_alloc_error(alloc_err, attempted_size, &actor.pool, to_pid)
 
 	return push_to_mailbox(actor, msg, to_pid)
@@ -923,7 +1071,12 @@ send_system_from_payload :: #force_inline proc(
 	msg: Message
 	msg.from = from_pid
 
-	alloc_err, attempted_size := create_message_from_payload(&msg, &actor.pool, payload, info)
+	alloc_err, attempted_size := create_message_from_payload(
+		&msg,
+		&actor.pool,
+		payload,
+		info,
+	)
 	if alloc_err != .OK do return report_alloc_error(alloc_err, attempted_size, &actor.pool, to_pid)
 
 	if !mpsc_push(&actor.system_mailbox, msg) {
@@ -992,8 +1145,12 @@ collect_actor_stats :: proc(actor: ^Actor($T)) -> Actor_Stats {
 		context.allocator = actor_system_allocator
 		defer context.allocator = saved_allocator
 
-		stats.received_from = build_pid_histogram(current_actor_context.stats.received_list[:])
-		stats.sent_to = build_pid_histogram(current_actor_context.stats.sent_list[:])
+		stats.received_from = build_pid_histogram(
+			current_actor_context.stats.received_list[:],
+		)
+		stats.sent_to = build_pid_histogram(
+			current_actor_context.stats.sent_list[:],
+		)
 
 		clear_dynamic_array(&current_actor_context.stats.received_list)
 		clear_dynamic_array(&current_actor_context.stats.sent_list)
@@ -1026,7 +1183,9 @@ handle_get_stats_request :: proc(actor: ^Actor($T), request: Get_Stats) {
 		stats = stats,
 	}
 
-	requester_actor, ok := get_actor_from_pointer(get(&NODE.actor_registry, request.requester))
+	requester_actor, ok := get_actor_from_pointer(
+		get(&NODE.actor_registry, request.requester),
+	)
 	if ok {
 		send(request.requester, response, requester_actor)
 	} else {
@@ -1048,7 +1207,13 @@ handle_rename_actor :: proc(actor: ^Actor($T), msg: Rename_Actor) {
 	pid_map_rename(&NODE.actor_registry, actor.pid, msg.new_name)
 
 	h, _ := unpack_pid(current_actor_context.pid)
-	log.infof("Actor [%s|%v:%v] renamed to '%s'", old_name, h.idx, h.gen, msg.new_name)
+	log.infof(
+		"Actor [%s|%v:%v] renamed to '%s'",
+		old_name,
+		h.idx,
+		h.gen,
+		msg.new_name,
+	)
 }
 
 cleanup_actor_thread :: proc(actor_ptr: rawptr) {
@@ -1061,7 +1226,11 @@ cleanup_actor_thread :: proc(actor_ptr: rawptr) {
 	}
 }
 
-try_transition_state :: proc(state_ptr: ^Actor_State, from: Actor_State, to: Actor_State) -> bool {
+try_transition_state :: proc(
+	state_ptr: ^Actor_State,
+	from: Actor_State,
+	to: Actor_State,
+) -> bool {
 	_, swapped := sync.atomic_compare_exchange_strong(state_ptr, from, to)
 	return swapped
 }

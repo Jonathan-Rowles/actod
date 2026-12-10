@@ -27,7 +27,11 @@ Message_Type_Flags :: enum u32 {
 
 Message_Type_Flags_Set :: bit_set[Message_Type_Flags;u32]
 
-Message_Deliver_Proc :: proc(to_pid: PID, from_pid: PID, payload: []byte) -> Send_Error
+Message_Deliver_Proc :: proc(
+	to_pid: PID,
+	from_pid: PID,
+	payload: []byte,
+) -> Send_Error
 
 Message_Type_Info :: struct {
 	type_id:          typeid,
@@ -132,7 +136,10 @@ Temp_Variant_Info :: struct {
 	var_fields: [dynamic]Var_Field_Info,
 }
 
-register_message_type :: proc "contextless" ($T: typeid, loc := #caller_location) {
+register_message_type :: proc "contextless" (
+	$T: typeid,
+	loc := #caller_location,
+) {
 	assert_message_fits_page(T)
 
 	context = runtime.default_context()
@@ -223,13 +230,20 @@ register_message_type :: proc "contextless" ($T: typeid, loc := #caller_location
 						len(vf.var_fields),
 						g_message_registry.allocator,
 					)
-					copy(info.union_fields[ui].variants[vi].var_fields, vf.var_fields[:])
+					copy(
+						info.union_fields[ui].variants[vi].var_fields,
+						vf.var_fields[:],
+					)
 				}
 			}
 		}
 	}
 
-	info.deliver = proc(to_pid: PID, from_pid: PID, payload: []byte) -> Send_Error {
+	info.deliver = proc(
+		to_pid: PID,
+		from_pid: PID,
+		payload: []byte,
+	) -> Send_Error {
 		if len(payload) < size_of(T) {
 			log.errorf(
 				"Payload too small for %v: expected >= %d, got %d",
@@ -283,7 +297,8 @@ register_message_type :: proc "contextless" ($T: typeid, loc := #caller_location
 							)
 							return .NETWORK_ERROR
 						}
-						field_ptr^ = payload[data_offset:data_offset + field_len]
+						field_ptr^ = payload[data_offset:data_offset +
+						field_len]
 						data_offset += field_len
 					}
 				}
@@ -363,7 +378,10 @@ get_validated_message_info_ptr :: #force_inline proc(
 	return _cached
 }
 
-get_type_name :: proc(ti: ^runtime.Type_Info, allocator := context.allocator) -> string {
+get_type_name :: proc(
+	ti: ^runtime.Type_Info,
+	allocator := context.allocator,
+) -> string {
 	if ti == nil do return ""
 
 	base := runtime.type_info_base(ti)
@@ -371,13 +389,68 @@ get_type_name :: proc(ti: ^runtime.Type_Info, allocator := context.allocator) ->
 	#partial switch info in base.variant {
 	case runtime.Type_Info_Named:
 		if info.pkg != "" && info.name != "" {
-			return fmt.aprintf("%s.%s", info.pkg, info.name, allocator = allocator)
+			return fmt.aprintf(
+				"%s.%s",
+				info.pkg,
+				info.name,
+				allocator = allocator,
+			)
 		} else if info.name != "" {
 			return strings.clone(info.name, allocator)
 		}
 	}
 
 	return fmt.aprintf("%v", ti.id, allocator = allocator)
+}
+
+check_array_elements :: proc(
+	elem: ^runtime.Type_Info,
+	count: int,
+	elem_size: int,
+	path: string,
+	info: ^Message_Type_Info,
+	base_offset: uintptr,
+	var_fields: ^[dynamic]Var_Field_Info,
+	allow_byte_slices: bool,
+	union_fields: ^[dynamic]Temp_Union_Info,
+) -> (
+	safe: bool,
+	error_msg: string,
+) {
+	if count == 0 do return true, ""
+
+	var_fields_before := var_fields != nil ? len(var_fields^) : 0
+	union_fields_before := union_fields != nil ? len(union_fields^) : 0
+
+	safe, error_msg = check_type_safety(
+		elem,
+		fmt.tprintf("%s[0]", path),
+		info,
+		base_offset,
+		var_fields,
+		allow_byte_slices,
+		union_fields,
+	)
+	if !safe do return false, error_msg
+
+	first_element_has_variable_data :=
+		(var_fields != nil && len(var_fields^) > var_fields_before) ||
+		(union_fields != nil && len(union_fields^) > union_fields_before)
+	if !first_element_has_variable_data do return true, ""
+
+	for i in 1 ..< count {
+		safe, error_msg = check_type_safety(
+			elem,
+			fmt.tprintf("%s[%d]", path, i),
+			info,
+			base_offset + uintptr(i * elem_size),
+			var_fields,
+			allow_byte_slices,
+			union_fields,
+		)
+		if !safe do return false, error_msg
+	}
+	return true, ""
 }
 
 check_type_safety :: proc(
@@ -496,11 +569,23 @@ check_type_safety :: proc(
 		}
 		return true, ""
 	case runtime.Type_Info_Array:
-		array_path := fmt.tprintf("%s[]", path)
-
-		return check_type_safety(
+		return check_array_elements(
 			v.elem,
-			array_path,
+			v.count,
+			v.elem_size,
+			path,
+			info,
+			base_offset,
+			var_fields,
+			allow_byte_slices,
+			union_fields,
+		)
+	case runtime.Type_Info_Enumerated_Array:
+		return check_array_elements(
+			v.elem,
+			v.count,
+			v.elem_size,
+			path,
 			info,
 			base_offset,
 			var_fields,

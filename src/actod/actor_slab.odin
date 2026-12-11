@@ -246,18 +246,10 @@ Actor_Arena :: struct {
 	spill_reserve: uint,
 }
 
-@(private = "file")
-actor_arena_open_spill :: proc(arena: ^Actor_Arena) -> bool {
-	if arena.overflow.curr_block != nil do return true
-	if arena.spill_reserve == 0 do return false
-	return(
-		vmem.arena_init_static(
-			&arena.overflow,
-			arena.spill_reserve,
-			ARENA_COMMIT_SIZE,
-		) ==
-		nil \
-	)
+actor_arena_set_spill :: proc(arena: ^Actor_Arena, reserve: uint) {
+	arena.spill_reserve = reserve
+	arena.overflow.kind = .Static
+	arena.overflow.minimum_block_size = reserve
 }
 
 @(private = "file")
@@ -287,7 +279,7 @@ actor_arena_proc :: proc(
 			loc,
 		)
 		if err == nil do return data, nil
-		if !actor_arena_open_spill(arena) do return nil, .Out_Of_Memory
+		if arena.spill_reserve == 0 do return nil, .Out_Of_Memory
 		return vmem.arena_allocator_proc(
 			&arena.overflow,
 			mode,
@@ -309,7 +301,7 @@ actor_arena_proc :: proc(
 			loc,
 		)
 		if err == nil do return data, nil
-		if !actor_arena_open_spill(arena) do return nil, .Out_Of_Memory
+		if arena.spill_reserve == 0 do return nil, .Out_Of_Memory
 		fresh_mode: mem.Allocator_Mode =
 			mode == .Resize ? .Alloc : .Alloc_Non_Zeroed
 		moved, moved_err := vmem.arena_allocator_proc(
@@ -332,7 +324,7 @@ actor_arena_proc :: proc(
 
 	case .Free_All:
 		vmem.arena_free_all(&arena.primary, loc)
-		if arena.overflow.curr_block != nil do vmem.arena_free_all(&arena.overflow, loc)
+		vmem.arena_free_all(&arena.overflow, loc)
 		return nil, nil
 
 	case .Query_Features:
@@ -373,7 +365,7 @@ actor_arena_acquire :: proc(
 	slot_ref^ = 0
 	arena^ = {}
 	reserve := actor_arena_reserve(data_size, mailbox_size, opts)
-	arena.spill_reserve = reserve
+	actor_arena_set_spill(arena, reserve)
 
 	if NODE.actor_slab.enabled && uint(data_size) < NODE.actor_slab.slot_size {
 		if index, slot_fresh, took := slot_slab_take(&NODE.actor_slab); took {
@@ -454,7 +446,7 @@ coro_release :: proc(
 }
 
 actor_arena_release :: proc(arena: ^Actor_Arena, slot_ref: ^u32) {
-	if arena.overflow.curr_block != nil do vmem.arena_destroy(&arena.overflow)
+	vmem.arena_destroy(&arena.overflow)
 
 	if slot_ref^ == 0 {
 		vmem.arena_destroy(&arena.primary)

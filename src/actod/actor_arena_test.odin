@@ -5,6 +5,7 @@ import "core:mem"
 import vmem "core:mem/virtual"
 import "core:sync"
 import "core:testing"
+import "core:thread"
 
 ARENA_TEST_SLOT :: 64 * mem.Kilobyte
 
@@ -12,7 +13,7 @@ ARENA_TEST_SLOT :: 64 * mem.Kilobyte
 make_slot_arena :: proc(arena: ^Actor_Arena, slot: []byte) -> mem.Allocator {
 	arena^ = {}
 	_ = vmem.arena_init_buffer(&arena.primary, slot)
-	arena.spill_reserve = 4 * mem.Megabyte
+	actor_arena_set_spill(arena, 4 * mem.Megabyte)
 	return actor_arena_allocator(arena)
 }
 
@@ -169,6 +170,94 @@ test_actor_arena_free_all_resets_both_tiers :: proc(t: ^testing.T) {
 		raw_data(again) < raw_data(slot[len(slot):]),
 		"after free_all the slot should be used again before spilling",
 	)
+}
+
+SPILL_RACE_THREADS :: 8
+SPILL_RACE_ROUNDS :: 2000
+SPILL_RACE_BLOCKS :: 32
+SPILL_RACE_BLOCK_SIZE :: 4096
+
+@(private = "file")
+Spill_Race :: struct {
+	allocator: mem.Allocator,
+	barrier:   sync.Barrier,
+	blocks:    [SPILL_RACE_THREADS][SPILL_RACE_BLOCKS][]byte,
+}
+
+@(private = "file")
+Spill_Racer :: struct {
+	race:  ^Spill_Race,
+	index: int,
+}
+
+@(private = "file")
+spill_racer :: proc(data: rawptr) {
+	racer := cast(^Spill_Racer)data
+	race := racer.race
+	sync.barrier_wait(&race.barrier)
+	for i in 0 ..< SPILL_RACE_BLOCKS {
+		block, err := mem.alloc_bytes_non_zeroed(
+			SPILL_RACE_BLOCK_SIZE,
+			64,
+			race.allocator,
+		)
+		if err != nil do continue
+		mem.set(raw_data(block), u8(racer.index + 1), len(block))
+		race.blocks[racer.index][i] = block
+	}
+}
+
+@(test)
+test_actor_arena_spill_opened_by_many_threads_at_once_is_writable :: proc(
+	t: ^testing.T,
+) {
+	slot := make([]byte, ARENA_TEST_SLOT)
+	defer delete(slot)
+
+	for _ in 0 ..< SPILL_RACE_ROUNDS {
+		arena: Actor_Arena
+		race: Spill_Race
+		race.allocator = make_slot_arena(&arena, slot)
+		sync.barrier_init(&race.barrier, SPILL_RACE_THREADS)
+
+		racers: [SPILL_RACE_THREADS]Spill_Racer
+		threads: [SPILL_RACE_THREADS]^thread.Thread
+		for i in 0 ..< SPILL_RACE_THREADS {
+			racers[i] = {&race, i}
+			threads[i] = thread.create_and_start_with_data(
+				&racers[i],
+				spill_racer,
+			)
+		}
+		for th in threads {
+			thread.join(th)
+			thread.destroy(th)
+		}
+
+		for i in 0 ..< SPILL_RACE_THREADS {
+			for block in race.blocks[i] {
+				if !testing.expect(
+					t,
+					len(block) == SPILL_RACE_BLOCK_SIZE,
+					"every racing allocation should succeed",
+				) {
+					vmem.arena_destroy(&arena.overflow)
+					return
+				}
+				for b in block {
+					if b == u8(i + 1) do continue
+					testing.expect(
+						t,
+						false,
+						"every racing allocation should be its own memory",
+					)
+					vmem.arena_destroy(&arena.overflow)
+					return
+				}
+			}
+		}
+		vmem.arena_destroy(&arena.overflow)
+	}
 }
 
 @(test)

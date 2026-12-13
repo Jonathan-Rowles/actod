@@ -1,6 +1,5 @@
 package actod
 
-import "core:log"
 import "core:mem"
 import vmem "core:mem/virtual"
 import "core:sync"
@@ -314,43 +313,64 @@ test_get_children_returns_nil_when_the_caller_arena_is_exhausted :: proc(
 	)
 }
 
+@(private = "file")
+Renamed_When_Full :: struct {
+	actor:         ^Actor,
+	rename_queued: Send_Error,
+}
+
+@(private = "file")
+fill_arena_then_ask_for_a_rename :: proc(
+	data: ^Renamed_When_Full,
+	from: PID,
+	content: any,
+) {
+	for chunk := mem.Megabyte; chunk > 0; chunk /= 2 {
+		for {
+			_, err := mem.alloc_bytes(chunk, 1)
+			if err == .Out_Of_Memory do break
+		}
+	}
+	data.rename_queued = send(
+		data.actor.pid,
+		Rename_Actor{new_name = "after-rename"},
+		data.actor,
+	)
+}
+
 @(test)
 test_rename_keeps_the_old_name_when_the_arena_is_exhausted :: proc(
 	t: ^testing.T,
 ) {
-	slot := make([]byte, ARENA_TEST_SLOT)
-	defer delete(slot)
-	arena: Actor_Arena
-	_ = vmem.arena_init_buffer(&arena.primary, slot)
-	exhausted_arena := actor_arena_allocator(&arena)
-
-	actor: Actor
-	actor.pid = pack_pid(Handle{idx = 93, gen = 1})
-	actor.allocator = exhausted_arena
-	actor.name = "before-rename"
-	actor.published_name = &actor.name
-	published_before := actor.published_name
-
-	for chunk := mem.Kilobyte; chunk > 0; chunk /= 2 {
-		for {
-			_, err := mem.alloc_bytes(chunk, 1, exhausted_arena)
-			if err == .Out_Of_Memory do break
-		}
-	}
-
-	context.logger = log.nil_logger()
-	handle_rename_actor(
-		&actor,
-		Rename_Actor {
-			new_name = "after-rename-that-the-full-arena-cannot-hold",
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
+		t,
+		&h,
+		"before-rename",
+		Renamed_When_Full{},
+		Actor_Behaviour(Renamed_When_Full) {
+			handle_message = fill_arena_then_ask_for_a_rename,
 		},
+		"keeps its name, its arena cannot hold the new name",
 	)
+	if !opened do return
+	data := runtime_actor_data(&h, Renamed_When_Full)
+	data.actor = h.actor
+	data.rename_queued = .ACTOR_NOT_FOUND
+	published_before := h.actor.published_name
 
-	testing.expect_value(t, actor.name, "before-rename")
+	testing.expect_value(t, runtime_actor_queue(&h, 1), Send_Error.OK)
+	runtime_actor_run(&h)
+
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
+	testing.expect_value(t, data.rename_queued, Send_Error.OK)
+	testing.expect_value(t, h.owned_seen, 1)
+	testing.expect_value(t, h.actor.name, "before-rename")
 	testing.expect(
 		t,
-		actor.published_name == published_before,
+		h.actor.published_name == published_before,
 		"the published record should stay the old one",
 	)
-	testing.expect_value(t, actor.published_name^, "before-rename")
+	testing.expect_value(t, h.actor.published_name^, "before-rename")
 }

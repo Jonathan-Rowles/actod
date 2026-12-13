@@ -71,6 +71,14 @@ fail_set_timer :: proc(h: ^Test_Harness($T), fail := true) {
 	unit.fail_set_timer(h, fail)
 }
 
+fail_send :: proc(
+	h: ^Test_Harness($T),
+	pid: actod.PID,
+	err: actod.Send_Error,
+) {
+	unit.fail_send(h, pid, err)
+}
+
 fail_spawn :: proc(h: ^Test_Harness($T), name_prefix: string) {
 	unit.fail_spawn(h, name_prefix)
 }

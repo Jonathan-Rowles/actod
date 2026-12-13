@@ -617,6 +617,8 @@ lifecycle_refused :: proc(from_node: Node_ID, type_id: typeid) -> bool {
 				from = pack_pid(Handle{}, from_node),
 				type_id = type_id,
 				lifecycle = true,
+				subscription = type_id == Subscribe_Remote ||
+				type_id == Unsubscribe_Remote,
 			},
 		) \
 	)
@@ -755,6 +757,8 @@ get_or_create_connection :: proc(node_id: Node_ID) -> PID {
 		),
 	)
 
+	if existing_pid == CLOSING_PID do return 0
+
 	if existing_pid != 0 {
 		actor_ptr, actor_exists := get(&NODE.actor_registry, existing_pid)
 		if actor_exists && actor_ptr != nil {
@@ -768,10 +772,12 @@ get_or_create_connection :: proc(node_id: Node_ID) -> PID {
 			)
 			return existing_pid
 		}
-		sync.atomic_store_explicit(
+		_, _ = sync.atomic_compare_exchange_strong_explicit(
 			cast(^u64)&NODE.connection_actors[node_id],
+			u64(existing_pid),
 			u64(0),
-			.Release,
+			.Acq_Rel,
+			.Acquire,
 		)
 	}
 
@@ -819,7 +825,13 @@ get_or_create_connection :: proc(node_id: Node_ID) -> PID {
 			),
 		)
 		_ = terminate_actor(conn_pid, .SHUTDOWN)
+		if existing == CLOSING_PID do return 0
 		return existing
+	}
+
+	if node_is_gone(node_id) {
+		_ = terminate_actor(conn_pid, .SHUTDOWN)
+		return 0
 	}
 
 	_ = send_message(

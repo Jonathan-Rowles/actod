@@ -47,8 +47,10 @@ Log_Options :: log.Options
 
 // Networking
 Node_ID :: actod.Node_ID
+MAX_NODES :: actod.MAX_NODES
 Connection_Ring_Config :: actod.Connection_Ring_Config
 Node_Info :: actod.Node_Info
+Link_Info :: actod.Link_Info
 Transport_Strategy :: actod.Transport_Strategy
 Inbound_Message :: actod.Inbound_Message
 Inbound_Filter :: actod.Inbound_Filter
@@ -58,6 +60,10 @@ Inbound_Control :: actod.Inbound_Control
 Actor_Stats :: actod.Actor_Stats
 Stats_Snapshot :: actod.Stats_Snapshot
 Stats_Response :: actod.Stats_Response
+
+Runtime_Memory :: actod.Runtime_Memory
+Actor_Info :: actod.Actor_Info
+ACTOR_INFO_NAME_BYTES :: actod.ACTOR_INFO_NAME_BYTES
 
 // Configuration builders. All parameters default sensibly; override what you need.
 
@@ -223,6 +229,34 @@ node_shutdown :: proc(loc: runtime.Source_Code_Location = #caller_location) {
 @(hot = "skip")
 await_signal :: proc() {
 	actod.await_signal()
+}
+
+@(require_results)
+@(hot = "skip")
+list_actors :: proc(
+	allocator: runtime.Allocator = context.allocator,
+) -> (
+	[]Actor_Info,
+	runtime.Allocator_Error,
+) {
+	return actod.list_actors(allocator)
+}
+
+@(require_results)
+@(hot = "skip")
+get_worker_threads :: proc(out: []uintptr) -> int {
+	return actod.get_worker_threads(out)
+}
+
+@(require_results)
+@(hot = "skip")
+get_runtime_memory :: proc() -> Runtime_Memory {
+	return actod.get_runtime_memory()
+}
+
+@(hot = "skip")
+request_shutdown :: proc() -> bool {
+	return actod.request_shutdown()
 }
 
 @(hot = "skip")
@@ -815,6 +849,12 @@ broadcast :: proc(
 	actod.broadcast(msg, loc)
 }
 
+@(require_results)
+@(hot = "skip")
+is_node_subscribed :: proc(node_id: Node_ID, actor_type: Actor_Type) -> bool {
+	return actod.is_node_subscribed(node_id, actor_type)
+}
+
 get_subscriber_count :: proc(actor_type: Actor_Type) -> u32 {
 	return actod.get_subscriber_count(actor_type)
 }
@@ -905,6 +945,18 @@ get_node_by_name :: proc(name: string) -> (Node_ID, bool) {
 	return actod.get_node_by_name(name)
 }
 
+@(require_results)
+@(hot = "skip")
+get_node_incarnation :: proc(name: string) -> (u64, bool) {
+	return actod.get_node_incarnation(name)
+}
+
+@(require_results)
+@(hot = "skip")
+get_link_info :: proc(node_id: Node_ID) -> (Link_Info, bool) {
+	return actod.get_link_info(node_id)
+}
+
 @(hot = "skip")
 unregister_node :: proc(node_id: Node_ID) {
 	actod.unregister_node(node_id)
@@ -944,6 +996,14 @@ trigger_stats_collection :: proc(
 	loc: runtime.Source_Code_Location = #caller_location,
 ) -> bool {
 	return actod.trigger_stats_collection(loc)
+}
+
+@(require_results)
+@(hot = "skip")
+clear_terminated_stats :: proc(
+	loc: runtime.Source_Code_Location = #caller_location,
+) -> Send_Error {
+	return actod.clear_terminated_stats(loc)
 }
 
 // Subscribe to observer stats snapshots. Must be called from within an actor.

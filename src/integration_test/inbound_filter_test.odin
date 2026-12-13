@@ -12,6 +12,9 @@ g_offered_controls: bit_set[actod.Inbound_Control]
 g_offered_lifecycle: [dynamic]typeid
 
 @(private = "file")
+g_offered_subscription: [dynamic]typeid
+
+@(private = "file")
 g_remote_spawns: int
 
 @(private = "file")
@@ -22,6 +25,7 @@ refuse_all_but_heartbeat :: proc(message: actod.Inbound_Message) -> bool {
 	}
 	if message.lifecycle {
 		append(&g_offered_lifecycle, message.type_id)
+		if message.subscription do append(&g_offered_subscription, message.type_id)
 		return false
 	}
 	return true
@@ -31,6 +35,14 @@ refuse_all_but_heartbeat :: proc(message: actod.Inbound_Message) -> bool {
 offered_lifecycle :: proc(type_id: typeid) -> bool {
 	for offered in g_offered_lifecycle {
 		if offered == type_id do return true
+	}
+	return false
+}
+
+@(private = "file")
+slice_contains_type :: proc(types: []typeid, wanted: typeid) -> bool {
+	for type_id in types {
+		if type_id == wanted do return true
 	}
 	return false
 }
@@ -53,6 +65,8 @@ test_sim_inbound_filter_judges_every_control_and_lifecycle_frame :: proc(
 	g_offered_controls = {}
 	g_offered_lifecycle = make([dynamic]typeid)
 	defer delete(g_offered_lifecycle)
+	g_offered_subscription = make([dynamic]typeid)
+	defer delete(g_offered_subscription)
 	g_remote_spawns = 0
 
 	watched_type, type_ok := actod.register_actor_type(
@@ -180,6 +194,27 @@ test_sim_inbound_filter_judges_every_control_and_lifecycle_frame :: proc(
 			"a lifecycle frame was not offered to the filter",
 		)
 	}
+	for type_id in g_offered_subscription {
+		expect(
+			t,
+			type_id == actod.Subscribe_Remote ||
+			type_id == actod.Unsubscribe_Remote,
+			"a frame that is not a subscription was flagged as one",
+		)
+	}
+	expect(
+		t,
+		slice_contains_type(g_offered_subscription[:], actod.Subscribe_Remote),
+		"a subscribe frame was not flagged as a subscription",
+	)
+	expect(
+		t,
+		slice_contains_type(
+			g_offered_subscription[:],
+			actod.Unsubscribe_Remote,
+		),
+		"an unsubscribe frame was not flagged as a subscription",
+	)
 	expect_value(
 		t,
 		g_offered_controls,

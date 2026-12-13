@@ -273,6 +273,7 @@ add :: proc(
 
 		entry.data = data
 		entry.name_hash = name_hash
+		sync.atomic_store_explicit(&entry.home_worker, 0, .Relaxed)
 		sync.atomic_store_explicit(&entry.pid, new_pid, .Release)
 
 		sync.atomic_store_explicit(&entry.sequence, new_seq, .Release)
@@ -296,6 +297,7 @@ add :: proc(
 
 	entry.data = data
 	entry.name_hash = name_hash
+	sync.atomic_store_explicit(&entry.home_worker, 0, .Relaxed)
 	sync.atomic_store_explicit(&entry.pid, new_pid, .Release)
 	sync.atomic_store_explicit(&entry.sequence, new_seq, .Release)
 
@@ -967,7 +969,10 @@ register_node_entry :: proc(
 		}
 		NODE.node_registry[existing_id].address = address
 		NODE.node_registry[existing_id].transport = transport
-		if origin == .Registered do NODE.node_registry[existing_id].origin = .Registered
+		if origin == .Registered {
+			NODE.node_registry[existing_id].origin = .Registered
+			sync.atomic_store(&NODE.close_requests[existing_id], PID(0))
+		}
 		return existing_id, was_gone
 	}
 
@@ -1100,6 +1105,16 @@ get_node_by_name :: proc(name: string) -> (Node_ID, bool) {
 	return 0, false
 }
 
+@(require_results)
+get_node_incarnation :: proc(name: string) -> (incarnation: u64, known: bool) {
+	sync.rw_mutex_shared_lock(&NODE.node_registry_lock)
+	defer sync.rw_mutex_shared_unlock(&NODE.node_registry_lock)
+	id, exists := NODE.node_name_to_id[name]
+	if !exists do return 0, false
+	incarnation = NODE.node_registry[id].incarnation
+	return incarnation, incarnation != 0
+}
+
 @(private)
 node_is_gone :: proc(node_id: Node_ID) -> bool {
 	if node_id == 0 || node_id >= MAX_NODES do return false
@@ -1118,35 +1133,25 @@ set_node_gone :: proc(node_id: Node_ID, gone: bool) {
 	}
 }
 
-unregister_node :: proc(node_id: Node_ID) {
-	if node_id == 0 || node_id >= MAX_NODES do return
+when ODIN_TEST {
+	unregister_before_claim_hook: proc(node_id: Node_ID)
+	node_close_starts_hook: proc(node_id: Node_ID)
+}
 
-	conn_pid := PID(
-		sync.atomic_load_explicit(
-			cast(^u64)&NODE.connection_actors[node_id],
-			.Acquire,
-		),
-	)
+@(private)
+connection_is_outgoing :: proc(pid: PID) -> bool {
+	reclaim_pin()
+	defer reclaim_unpin()
+	actor_ptr := get(&NODE.actor_registry, pid)
+	if actor_ptr == nil do return false
+	actor := cast(^Actor)actor_ptr
+	if actor.handle_message != erase_behaviour(Connection_Actor_Behaviour).handle_message do return false
+	return !(cast(^Connection_Actor_Data)actor.data).is_incoming
+}
 
-	if conn_pid != 0 {
-		if send_message(conn_pid, Node_Gone{}) == .OK {
-			runtime_sleep(10 * time.Millisecond)
-			return
-		}
-		set_node_gone(node_id, true)
-		_ = terminate_actor(conn_pid, .SHUTDOWN)
-		if !wait_for_actor_exit(conn_pid, DUPLICATE_TAKEOVER_TIMEOUT) {
-			set_node_gone(node_id, false)
-			log.errorf(
-				"unregister_node(%d): its connection actor %v refused the close and did not stop within %v, so the node is left as it was",
-				node_id,
-				conn_pid,
-				DUPLICATE_TAKEOVER_TIMEOUT,
-			)
-			return
-		}
-	}
-
+@(private)
+close_unlinked_node :: proc(node_id: Node_ID) {
+	when ODIN_TEST {if node_close_starts_hook != nil do node_close_starts_hook(node_id)}
 	sync.atomic_store(&NODE.lifecycle_stream_peers[node_id], false)
 	broadcast_disconnect_terminations(node_id)
 	handle_node_disconnect(node_id)
@@ -1158,5 +1163,70 @@ unregister_node :: proc(node_id: Node_ID) {
 			node_id,
 		)
 	}
-	set_node_gone(node_id, true)
+}
+
+unregister_node :: proc(node_id: Node_ID) {
+	if node_id == 0 || node_id >= MAX_NODES do return
+
+	slot := cast(^u64)&NODE.connection_actors[node_id]
+	asked_a_connection := false
+	for _ in 0 ..< MAX_CLAIM_ATTEMPTS {
+		conn_pid := PID(sync.atomic_load_explicit(slot, .Acquire))
+
+		if conn_pid == 0 {
+			if _, claimed := sync.atomic_compare_exchange_strong_explicit(
+				slot,
+				u64(0),
+				u64(CLOSING_PID),
+				.Acq_Rel,
+				.Acquire,
+			); claimed {
+				set_node_gone(node_id, true)
+				close_unlinked_node(node_id)
+				sync.atomic_store_explicit(slot, u64(0), .Release)
+				return
+			}
+			continue
+		}
+
+		if conn_pid == CLOSING_PID do return
+		if asked_a_connection && !connection_is_outgoing(conn_pid) do return
+
+		request := cast(^u64)&NODE.close_requests[node_id]
+		sync.atomic_store(request, u64(conn_pid))
+		if send_message(conn_pid, Node_Gone{}) == .OK {
+			runtime_sleep(10 * time.Millisecond)
+			return
+		}
+		_ = terminate_actor(conn_pid, .SHUTDOWN)
+		if !wait_for_actor_exit(conn_pid, DUPLICATE_TAKEOVER_TIMEOUT) {
+			log.errorf(
+				"unregister_node(%d): its connection actor %v refused the close and did not stop within %v, so the node closes when that connection stops",
+				node_id,
+				conn_pid,
+				DUPLICATE_TAKEOVER_TIMEOUT,
+			)
+			return
+		}
+		if _, taken := sync.atomic_compare_exchange_strong(
+			request,
+			u64(conn_pid),
+			u64(0),
+		); !taken {
+			return
+		}
+		_, _ = sync.atomic_compare_exchange_strong_explicit(
+			slot,
+			u64(conn_pid),
+			u64(0),
+			.Acq_Rel,
+			.Acquire,
+		)
+		asked_a_connection = true
+		when ODIN_TEST {if unregister_before_claim_hook != nil do unregister_before_claim_hook(node_id)}
+	}
+	log.errorf(
+		"unregister_node(%d): its connection slot kept changing, so the node is left as it was",
+		node_id,
+	)
 }

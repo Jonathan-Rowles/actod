@@ -16,12 +16,10 @@ setup_signal_handler :: proc() {
 		case win32.CTRL_C_EVENT,
 		     win32.CTRL_CLOSE_EVENT,
 		     win32.CTRL_SHUTDOWN_EVENT:
-			if sync.atomic_exchange(&NODE.stop_requested, true) {
+			if !post_stop_request() {
 				win32.SetConsoleCtrlHandler(handler, false)
 				return false
 			}
-			sync.atomic_sema_post(&NODE.signal_wake)
-			sync.atomic_sema_post(&NODE.signal_relay_wake)
 			return true
 		}
 		return false

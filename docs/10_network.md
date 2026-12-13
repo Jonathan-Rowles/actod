@@ -199,6 +199,31 @@ Subscription state is synced between nodes. Each node tracks remote subscriber c
 - **Reconnection**: Automatic with exponential backoff. `reconnect_initial_delay` (2s) then `reconnect_retry_delay` (3s) between attempts.
 - **Cleanup**: Mirrored actor proxies (registered nodes) are removed from the registry when a node disconnects. Local actors sending to dead remotes get `NODE_DISCONNECTED` errors.
 
+## Node Incarnation
+
+`get_node_incarnation(name)` returns a number that changes each time the peer's node starts. A reconnect does not change it. It still answers after the peer has left. It returns false until the peer's first handshake.
+
+Remote node ids run `2 ..< MAX_NODES`. Id 1 is the local node.
+
+## Link Info
+
+`get_link_info(node_id)` returns the state of a link's send side. It returns false when there is no link.
+
+- `ready`: the link is up.
+- `rings`: rings in use.
+- `queued`: frames not yet sent.
+- `room`: free slots in the fullest ring. To send N frames check `room >= N`.
+
+Safe from any thread.
+
+## Inbound Filter
+
+`inbound_filter` is called for each frame a peer sends. Return false to refuse it. Handshakes, ring fences and frames the node drops itself are not offered.
+
+- `lifecycle`: a spawn, termination or subscription frame. `type_id` names it.
+- `subscription`: the frame adds or drops a subscription.
+- `control`: the control frame's kind, or `.None`.
+
 ## Fan-Out and RLIMIT_MEMLOCK (Linux)
 
 Each peer connection runs an IO thread with its own io_uring instance, whose queues count against the process's locked-memory limit (`ulimit -l`, commonly 8MB). With the default nbio queue size (`ODIN_NBIO_QUEUE_SIZE=2048`), a process holding roughly 6 or more connection rings can fail `io_uring_setup` with `Allocation_Failed`; the connection then closes and reconnects in a loop, dropping buffered sends after they returned `.OK`.
@@ -213,6 +238,9 @@ If a node talks to many peers (high mesh fan-out), either build with `-define:OD
 register_node :: proc(name: string, address: net.Endpoint) -> (Node_ID, bool)
 get_node_by_name :: proc(name: string) -> (Node_ID, bool)
 get_node_info :: proc(node_id: Node_ID) -> (Node_Info, bool)
+get_node_incarnation :: proc(name: string) -> (u64, bool)
+get_link_info :: proc(node_id: Node_ID) -> (Link_Info, bool)
+MAX_NODES :: 256
 unregister_node :: proc(node_id: Node_ID)
 
 // Remote spawning

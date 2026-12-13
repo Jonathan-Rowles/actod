@@ -47,6 +47,8 @@ Test_Intercept :: struct {
 	next_timer_id:           u32,
 	fail_set_timer:          bool,
 	fail_spawn_prefix:       string,
+	fail_send_to:            u64,
+	fail_send_error:         Send_Error,
 	fail_make:               string,
 	spawn_capture:           ^[dynamic]Captured_Spawn,
 	terminate_capture:       ^[dynamic]Captured_Terminate,
@@ -141,11 +143,20 @@ Topic_Subscribers :: struct {
 	count: int,
 }
 
+send_error_for :: proc(to: u64) -> Send_Error {
+	if test_intercept.dead_pids != nil && to in test_intercept.dead_pids^ {
+		return .ACTOR_NOT_FOUND
+	}
+	if test_intercept.fail_send_error != .OK &&
+	   to == test_intercept.fail_send_to {
+		return test_intercept.fail_send_error
+	}
+	return .OK
+}
+
 intercept_send_message :: proc(to: u64, content: $T) -> (Send_Error, bool) {
 	if test_intercept == nil do return {}, false
-	if test_intercept.dead_pids != nil && to in test_intercept.dead_pids^ {
-		return .ACTOR_NOT_FOUND, true
-	}
+	if err := send_error_for(to); err != .OK do return err, true
 	append(
 		test_intercept.send_capture,
 		Captured_Send{to = to, data = capture(content), type_id = T},
@@ -163,9 +174,7 @@ intercept_ask :: proc(
 	bool,
 ) {
 	if test_intercept == nil do return 0, {}, false
-	if test_intercept.dead_pids != nil && to in test_intercept.dead_pids^ {
-		return 0, .ACTOR_NOT_FOUND, true
-	}
+	if err := send_error_for(to); err != .OK do return 0, err, true
 	test_intercept.next_ask_token += 1
 	token := test_intercept.next_ask_token
 	append(
@@ -184,6 +193,9 @@ intercept_ask :: proc(
 intercept_reply :: proc(content: $T) -> (Send_Error, bool) {
 	if test_intercept == nil do return {}, false
 	if test_intercept.current_ask_token == 0 do return .NOT_ASKED, true
+	if err := send_error_for(test_intercept.current_ask_from); err != .OK {
+		return err, true
+	}
 	append(
 		test_intercept.send_capture,
 		Captured_Send {
@@ -247,7 +259,8 @@ intercept_send_message_to_children :: proc(content: $T) -> (Send_Error, bool) {
 	if test_intercept == nil do return {}, false
 	if test_intercept.children_pids == nil do return .OK, true
 	for child_pid in test_intercept.children_pids {
-		intercept_send_message(child_pid, content)
+		err, _ := intercept_send_message(child_pid, content)
+		if err != .OK do return err, true
 	}
 	return .OK, true
 }
@@ -255,8 +268,7 @@ intercept_send_message_to_children :: proc(content: $T) -> (Send_Error, bool) {
 intercept_send_message_to_parent :: proc(content: $T) -> (Send_Error, bool) {
 	if test_intercept == nil do return {}, false
 	if test_intercept.parent_pid == 0 do return .ACTOR_NOT_FOUND, true
-	intercept_send_message(test_intercept.parent_pid, content)
-	return .OK, true
+	return intercept_send_message(test_intercept.parent_pid, content)
 }
 
 intercept_send_to :: proc(

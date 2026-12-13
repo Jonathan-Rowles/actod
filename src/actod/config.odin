@@ -28,15 +28,16 @@ Network_Config :: struct {
 }
 
 Inbound_Message :: struct {
-	from_node: Node_ID,
-	from:      PID,
-	to:        PID,
-	to_name:   string,
-	type_id:   typeid,
-	system:    bool,
-	broadcast: bool,
-	lifecycle: bool,
-	control:   Inbound_Control,
+	from_node:    Node_ID,
+	from:         PID,
+	to:           PID,
+	to_name:      string,
+	type_id:      typeid,
+	system:       bool,
+	broadcast:    bool,
+	lifecycle:    bool,
+	subscription: bool,
+	control:      Inbound_Control,
 }
 
 Inbound_Control :: enum u8 {

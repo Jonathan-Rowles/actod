@@ -162,6 +162,7 @@ send_user_backpressure_loop :: proc(
 	msg_ready := initial_msg_ready
 	observed_read: u64
 	have_observation := false
+	receiver_drained := false
 	loop_start := mono_now()
 	stall_start := loop_start
 
@@ -230,6 +231,7 @@ send_user_backpressure_loop :: proc(
 						attempted_size,
 						&target.pool,
 						to,
+						tid,
 						loc,
 					)
 					reclaim_unpin()
@@ -270,33 +272,38 @@ send_user_backpressure_loop :: proc(
 			return .SYSTEM_SHUTTING_DOWN
 		}
 
+		stalled := false
 		if !have_observation || current_read != observed_read {
+			receiver_drained = have_observation
 			observed_read = current_read
 			have_observation = true
 			stall_start = mono_now()
-		} else if mono_since(stall_start) > SEND_STALL_TIMEOUT {
-			release_undelivered(target, msg, msg_ready)
-			reclaim_unpin()
-			log.errorf(
-				"send to %s failed: receiver made no progress for %v, its mailbox or message pool is still full (capacity %d). If this receiver is expected to absorb load like this, spawn it with a larger mailbox: spawn(name, data, behaviour, N) or -define:ACTOD_MAILBOX_SIZE=N",
-				actor_origin(to),
-				SEND_STALL_TIMEOUT,
-				target.mailbox.w_mask + 1,
-				location = loc,
-			)
-			return .RECEIVER_BACKLOGGED
+		} else {
+			stalled = mono_since(stall_start) > SEND_STALL_TIMEOUT
 		}
 
-		if mono_since(loop_start) > SEND_MAX_BLOCK_TIMEOUT {
+		if stalled || mono_since(loop_start) > SEND_MAX_BLOCK_TIMEOUT {
 			release_undelivered(target, msg, msg_ready)
 			reclaim_unpin()
-			log.debugf(
-				"send to %s backlogged: could not claim a mailbox slot within %v, the receiver is draining but stays saturated (capacity %d). If this is expected load, spawn the receiver with a larger mailbox: spawn(name, data, behaviour, N) or -define:ACTOD_MAILBOX_SIZE=N",
-				actor_origin(to),
-				SEND_MAX_BLOCK_TIMEOUT,
-				target.mailbox.w_mask + 1,
-				location = loc,
-			)
+			if receiver_drained && !stalled {
+				log.debugf(
+					"send of %v to %s backlogged: could not claim a mailbox slot within %v, the receiver is draining but stays saturated (capacity %d). If this is expected load, spawn the receiver with a larger mailbox: spawn(name, data, behaviour, N) or -define:ACTOD_MAILBOX_SIZE=N",
+					tid,
+					actor_origin(to),
+					SEND_MAX_BLOCK_TIMEOUT,
+					target.mailbox.w_mask + 1,
+					location = loc,
+				)
+			} else {
+				log.errorf(
+					"send of %v to %s failed: receiver made no progress for %v, its mailbox or message pool is still full (capacity %d). If this receiver is expected to absorb load like this, spawn it with a larger mailbox: spawn(name, data, behaviour, N) or -define:ACTOD_MAILBOX_SIZE=N",
+					tid,
+					actor_origin(to),
+					SEND_STALL_TIMEOUT if stalled else SEND_MAX_BLOCK_TIMEOUT,
+					target.mailbox.w_mask + 1,
+					location = loc,
+				)
+			}
 			return .RECEIVER_BACKLOGGED
 		}
 
@@ -374,6 +381,7 @@ send_to_actor_impl :: proc(
 				attempted_size,
 				&actor.pool,
 				to,
+				tid,
 				loc,
 			)
 		}

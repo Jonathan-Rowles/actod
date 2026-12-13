@@ -21,6 +21,8 @@ WIRE_PROTOCOL_VERSION :: 9
 HANDSHAKE_TIMEOUT_SECS :: 5
 HANDSHAKE_TIMEOUT :: HANDSHAKE_TIMEOUT_SECS * time.Second
 DUPLICATE_TAKEOVER_TIMEOUT :: 5 * time.Second
+CLOSING_PID :: PID(1 << 24)
+MAX_CLAIM_ATTEMPTS :: 16
 
 CTRL_MSG_HEARTBEAT :: 2
 CTRL_MSG_NODE_DIRECTORY :: 3
@@ -120,8 +122,32 @@ close_conn_socket :: proc(data: ^Connection_Actor_Data) {
 	}
 }
 
+@(private)
+close_is_requested :: proc(data: ^Connection_Actor_Data) -> bool {
+	if data.node_id == 0 || data.node_id >= MAX_NODES do return false
+	request := sync.atomic_load(&NODE.close_requests[data.node_id])
+	return request == get_self_pid()
+}
+
+@(private)
+finish_close_request :: proc(data: ^Connection_Actor_Data) {
+	if data.node_id == 0 || data.node_id >= MAX_NODES do return
+	sync.rw_mutex_lock(&NODE.node_registry_lock)
+	defer sync.rw_mutex_unlock(&NODE.node_registry_lock)
+	_, taken := sync.atomic_compare_exchange_strong(
+		cast(^u64)&NODE.close_requests[data.node_id],
+		u64(get_self_pid()),
+		u64(0),
+	)
+	if taken && is_active_connection(data) {
+		NODE.node_registry[data.node_id].gone = true
+	}
+}
+
 connection_actor_terminate :: proc(data: ^Connection_Actor_Data) {
 	is_active := is_active_connection(data)
+	closes_node := is_active && close_is_requested(data)
+	if !is_active do finish_close_request(data)
 
 	if data.node_id != 0 && is_active && data.ring != nil {
 		sync.atomic_store(&data.ring.io_stop, 1)
@@ -154,7 +180,8 @@ connection_actor_terminate :: proc(data: ^Connection_Actor_Data) {
 			}
 			if survivor == data.ring &&
 			   !sync.atomic_load(&NODE.shutting_down) &&
-			   !node_is_gone(data.node_id) {
+			   !node_is_gone(data.node_id) &&
+			   !closes_node {
 				log.infof(
 					"Connection actor for node %s (id=%d) terminating while its ring is still registered, leaving buffered slots for the replacement to migrate",
 					data.node_name,
@@ -171,6 +198,10 @@ connection_actor_terminate :: proc(data: ^Connection_Actor_Data) {
 					)
 				}
 			}
+		}
+		if closes_node {
+			close_unlinked_node(data.node_id)
+			finish_close_request(data)
 		}
 		sync.atomic_store(&NODE.lifecycle_stream_peers[data.node_id], false)
 		sync.atomic_store_explicit(
@@ -250,6 +281,7 @@ connection_handle_message :: proc(
 		close_connection(data)
 
 	case Node_Gone:
+		if !close_is_requested(data) do return
 		log.infof(
 			"Closing connection to node %s (id=%d): the node was unregistered",
 			data.node_name,
@@ -1260,87 +1292,130 @@ resolve_incoming_peer :: proc(
 	}
 	data.node_id = local_node_id
 
-	existing_conn := PID(
-		sync.atomic_load_explicit(
-			cast(^u64)&NODE.connection_actors[local_node_id],
+	slot := cast(^u64)&NODE.connection_actors[local_node_id]
+	for _ in 0 ..< MAX_CLAIM_ATTEMPTS {
+		existing_conn := PID(sync.atomic_load_explicit(slot, .Acquire))
+
+		if existing_conn == CLOSING_PID {
+			log.infof(
+				"Incoming from %s waits for node %d to finish closing",
+				info.node_name,
+				local_node_id,
+			)
+			if !wait_for_claim_release(slot) {
+				log.errorf(
+					"Timed out waiting for node %d to finish closing",
+					local_node_id,
+				)
+				return false
+			}
+			continue
+		}
+
+		if existing_conn != 0 && existing_conn != get_self_pid() {
+			our_port := NODE.config.network.port
+			their_port := int(info.listen_port)
+			outgoing_holds_no_socket :=
+				PID(
+					sync.atomic_load_explicit(
+						cast(^u64)&NODE.outgoing_without_socket[local_node_id],
+						.Acquire,
+					),
+				) ==
+				existing_conn
+			we_keep_outgoing :=
+				!outgoing_holds_no_socket &&
+				(our_port > their_port ||
+						(our_port == their_port && NODE.name < info.node_name))
+
+			if we_keep_outgoing {
+				log.infof(
+					"Closing duplicate incoming from %s (keeping outgoing, port %d > %d)",
+					info.node_name,
+					our_port,
+					their_port,
+				)
+				return false
+			}
+
+			if outgoing_holds_no_socket {
+				log.infof(
+					"Replacing outgoing with incoming from %s (the outgoing holds no socket)",
+					info.node_name,
+				)
+			} else {
+				log.infof(
+					"Replacing outgoing with incoming from %s (port %d <= %d)",
+					info.node_name,
+					our_port,
+					their_port,
+				)
+			}
+			_ = terminate_actor(existing_conn, .SHUTDOWN)
+			if !wait_for_actor_exit(
+				existing_conn,
+				DUPLICATE_TAKEOVER_TIMEOUT,
+			) {
+				log.errorf(
+					"Timed out waiting for duplicate connection actor to exit",
+				)
+				return false
+			}
+		}
+
+		if _, won := sync.atomic_compare_exchange_strong_explicit(
+			slot,
+			u64(existing_conn),
+			u64(get_self_pid()),
+			.Acq_Rel,
 			.Acquire,
-		),
-	)
-	if existing_conn != 0 && existing_conn != get_self_pid() {
-		our_port := NODE.config.network.port
-		their_port := int(info.listen_port)
-		outgoing_holds_no_socket :=
-			PID(
-				sync.atomic_load_explicit(
-					cast(^u64)&NODE.outgoing_without_socket[local_node_id],
-					.Acquire,
-				),
-			) ==
-			existing_conn
-		we_keep_outgoing :=
-			!outgoing_holds_no_socket &&
-			(our_port > their_port ||
-					(our_port == their_port && NODE.name < info.node_name))
-
-		if we_keep_outgoing {
-			log.infof(
-				"Closing duplicate incoming from %s (keeping outgoing, port %d > %d)",
-				info.node_name,
-				our_port,
-				their_port,
-			)
-			return false
-		}
-
-		if outgoing_holds_no_socket {
-			log.infof(
-				"Replacing outgoing with incoming from %s (the outgoing holds no socket)",
-				info.node_name,
-			)
-		} else {
-			log.infof(
-				"Replacing outgoing with incoming from %s (port %d <= %d)",
-				info.node_name,
-				our_port,
-				their_port,
-			)
-		}
-		_ = terminate_actor(existing_conn, .SHUTDOWN)
-		if !wait_for_actor_exit(existing_conn, DUPLICATE_TAKEOVER_TIMEOUT) {
-			log.errorf(
-				"Timed out waiting for duplicate connection actor to exit",
-			)
-			return false
+		); won {
+			set_node_gone(local_node_id, false)
+			return true
 		}
 	}
-
-	sync.atomic_store_explicit(
-		cast(^u64)&NODE.connection_actors[local_node_id],
-		u64(get_self_pid()),
-		.Release,
+	log.errorf(
+		"Could not take node %d: its connection slot kept changing",
+		local_node_id,
 	)
-	set_node_gone(local_node_id, false)
-	return true
+	return false
+}
+
+@(private)
+wait_for_claim_release :: proc(slot: ^u64) -> bool {
+	iterations := int(DUPLICATE_TAKEOVER_TIMEOUT / time.Millisecond)
+	for _ in 0 ..< iterations {
+		if PID(sync.atomic_load_explicit(slot, .Acquire)) != CLOSING_PID {
+			return true
+		}
+		wait_step()
+	}
+	return PID(sync.atomic_load_explicit(slot, .Acquire)) != CLOSING_PID
+}
+
+@(private)
+wait_step :: proc() {
+	co := coro.running()
+	if co != nil {
+		handle := cast(^Pooled_Actor_Handle)coro.get_user_data(co)
+		handle.wants_reschedule = true
+		coro.yield(co)
+	} else if NODE.config.sim_mode {
+		if !sim_pump() do runtime_sleep(1 * time.Millisecond)
+	} else {
+		runtime_sleep(1 * time.Millisecond)
+	}
 }
 
 @(private)
 wait_for_actor_exit :: proc(pid: PID, timeout: time.Duration) -> bool {
 	iterations := int(timeout / time.Millisecond)
-	co := coro.running()
 	for _ in 0 ..< iterations {
 		if actor_ptr, exists := get(&NODE.actor_registry, pid);
 		   !exists || actor_ptr == nil {
 			return true
 		}
-		if co != nil {
-			handle := cast(^Pooled_Actor_Handle)coro.get_user_data(co)
-			handle.wants_reschedule = true
-			coro.yield(co)
-		} else if NODE.config.sim_mode {
-			if !sim_pump() do runtime_sleep(1 * time.Millisecond)
-		} else {
-			runtime_sleep(1 * time.Millisecond)
-		}
+		wait_step()
 	}
 	actor_ptr, exists := get(&NODE.actor_registry, pid)
 	return !exists || actor_ptr == nil
@@ -1412,6 +1487,7 @@ is_active_connection :: proc(data: ^Connection_Actor_Data) -> bool {
 
 close_connection :: proc(data: ^Connection_Actor_Data, gone := false) {
 	is_active := is_active_connection(data)
+	close_requested := close_is_requested(data)
 
 	if data.node_id != 0 && is_active {
 		sync.atomic_store(&NODE.lifecycle_stream_peers[data.node_id], false)
@@ -1437,7 +1513,12 @@ close_connection :: proc(data: ^Connection_Actor_Data, gone := false) {
 		}
 	}
 
-	if gone && is_active_connection(data) do set_node_gone(data.node_id, true)
+	if gone {
+		finish_close_request(data)
+		if !close_requested && is_active_connection(data) {
+			set_node_gone(data.node_id, true)
+		}
+	}
 
 	set_connection_state(data, .Disconnected)
 	cancel_timer(data.heartbeat_timer_id)
@@ -1519,13 +1600,13 @@ handle_control_message :: proc(
 			pos  = 1,
 			ok   = true,
 		}
-		node_id := Node_ID(ctrl_get_u16(&r))
+		_ = ctrl_get_u16(&r)
 		reason := ctrl_get_str(&r)
 		if !r.ok do return
 		log.infof(
 			"Node %s (id=%d) graceful disconnect: %s",
 			data.node_name,
-			node_id,
+			data.node_id,
 			reason,
 		)
 		data.peer_initiated_disconnect = true
@@ -1593,9 +1674,8 @@ check_heartbeat_timeout :: proc(data: ^Connection_Actor_Data) {
 broadcast_disconnect_terminations :: proc(disconnected_node_id: Node_ID) {
 	if disconnected_node_id == 0 || disconnected_node_id == NODE.node_id do return
 
-	source_name, name_ok := get_node_name(disconnected_node_id)
-	if !name_ok do return
-	source_info, _ := get_node_info(disconnected_node_id)
+	source_info := NODE.node_registry[disconnected_node_id]
+	if source_info.node_name == "" do return
 
 	num_items := sync.atomic_load_explicit(
 		&NODE.actor_registry.num_items,
@@ -1626,7 +1706,7 @@ broadcast_disconnect_terminations :: proc(disconnected_node_id: Node_ID) {
 			source_incarnation       = source_info.incarnation,
 			ttl                      = DEFAULT_BROADCAST_TTL,
 			inferred_from_disconnect = true,
-			source_node_name         = source_name,
+			source_node_name         = source_info.node_name,
 		}
 
 		broadcast_to_others(

@@ -33,6 +33,10 @@ Test_Send_Parent_Cmd :: struct {
 Test_Send_Children_Cmd :: struct {
 	value: int,
 }
+Test_Ask_Cmd :: struct {
+	to: actod.PID,
+}
+Test_Reply_Cmd :: struct {}
 Test_List_Topic_Subscribers_Cmd :: struct {}
 Test_Send_Temp_Text_Cmd :: struct {}
 Test_Text :: struct {
@@ -54,6 +58,8 @@ init_harness_test_types :: proc "contextless" () {
 	actod.register_message_type(Test_Publish_Cmd)
 	actod.register_message_type(Test_Spawn_Cmd)
 	actod.register_message_type(Test_Terminate_Cmd)
+	actod.register_message_type(Test_Ask_Cmd)
+	actod.register_message_type(Test_Reply_Cmd)
 	actod.register_message_type(Test_Broadcast_Cmd)
 	actod.register_message_type(Test_Rename_Cmd)
 	actod.register_message_type(Test_Subscribe_Type_Cmd)
@@ -79,6 +85,12 @@ test_state :: struct {
 	topic_subscribers_listed: int,
 	timer_id:                 u32,
 	timer_err:                actod.Send_Error,
+	pong_err:                 actod.Send_Error,
+	parent_err:               actod.Send_Error,
+	children_err:             actod.Send_Error,
+	ask_err:                  actod.Send_Error,
+	ask_token:                actod.Ask_Token,
+	reply_err:                actod.Send_Error,
 	spawned_pid:              actod.PID,
 	spawned:                  bool,
 }
@@ -102,7 +114,7 @@ handle_test_msg :: proc(s: ^test_state, from: actod.PID, msg: any) {
 	case Test_Ping:
 		s.pings += 1
 		s.last_value = v.value
-		_ = actod.send_message(from, Test_Pong{value = v.value * 2})
+		s.pong_err = actod.send_message(from, Test_Pong{value = v.value * 2})
 	case Test_Publish_Cmd:
 		actod.publish(&test_topic, Test_Pong{value = v.value})
 	case Test_Spawn_Cmd:
@@ -118,9 +130,15 @@ handle_test_msg :: proc(s: ^test_state, from: actod.PID, msg: any) {
 	case Test_Subscribe_Topic_Cmd:
 		_, _ = actod.subscribe_topic(&test_topic)
 	case Test_Send_Parent_Cmd:
-		_ = actod.send_message_to_parent(Test_Pong{value = v.value})
+		s.parent_err = actod.send_message_to_parent(Test_Pong{value = v.value})
 	case Test_Send_Children_Cmd:
-		_ = actod.send_message_to_children(Test_Pong{value = v.value})
+		s.children_err = actod.send_message_to_children(
+			Test_Pong{value = v.value},
+		)
+	case Test_Ask_Cmd:
+		s.ask_token, s.ask_err = actod.ask(v.to, Test_Ping{value = 1})
+	case Test_Reply_Cmd:
+		s.reply_err = actod.reply(Test_Pong{value = 1})
 	case Test_List_Topic_Subscribers_Cmd:
 		s.topic_subscribers_listed = actod.get_topic_subscribers(
 			&test_topic,
@@ -469,6 +487,144 @@ test_a_failed_set_timer_returns_an_error_and_arms_nothing_until_cleared :: proc(
 	timer := expect_timer(&h, t)
 	testing.expect_value(t, timer.id, s.timer_id)
 	testing.expect_value(t, timer.interval, time.Second)
+}
+
+@(test)
+test_a_send_to_a_failed_pid_returns_its_error_and_captures_nothing_while_other_pids_still_send :: proc(
+	t: ^testing.T,
+) {
+	h := create(test_state{}, test_behaviour)
+	defer destroy(&h)
+	s := get_state(&h)
+
+	fail_send(&h, actod.PID(50), .RECEIVER_BACKLOGGED)
+	send(&h, Test_Ping{value = 1}, from = actod.PID(50))
+	testing.expect_value(t, s.pong_err, actod.Send_Error.RECEIVER_BACKLOGGED)
+	testing.expect_value(t, len(h.send_capture), 0)
+
+	send(&h, Test_Ping{value = 2}, from = actod.PID(51))
+	testing.expect_value(t, s.pong_err, actod.Send_Error.OK)
+	testing.expect_value(t, len(h.send_capture), 1)
+
+	fail_send(&h, actod.PID(50), .OK)
+	send(&h, Test_Ping{value = 3}, from = actod.PID(50))
+	testing.expect_value(t, s.pong_err, actod.Send_Error.OK)
+	testing.expect_value(t, len(h.send_capture), 2)
+}
+
+@(test)
+test_a_send_to_a_failed_parent_returns_its_error_and_captures_nothing :: proc(
+	t: ^testing.T,
+) {
+	h := create(test_state{}, test_behaviour)
+	defer destroy(&h)
+	s := get_state(&h)
+	set_parent(&h, actod.PID(200))
+
+	fail_send(&h, actod.PID(200), .RECEIVER_BACKLOGGED)
+	send(&h, Test_Send_Parent_Cmd{value = 1})
+	testing.expect_value(t, s.parent_err, actod.Send_Error.RECEIVER_BACKLOGGED)
+	testing.expect_value(t, len(h.send_capture), 0)
+}
+
+@(test)
+test_a_send_to_a_killed_parent_returns_actor_not_found_and_captures_nothing :: proc(
+	t: ^testing.T,
+) {
+	h := create(test_state{}, test_behaviour)
+	defer destroy(&h)
+	s := get_state(&h)
+	set_parent(&h, actod.PID(200))
+
+	kill_pid(&h, actod.PID(200))
+	send(&h, Test_Send_Parent_Cmd{value = 1})
+	testing.expect_value(t, s.parent_err, actod.Send_Error.ACTOR_NOT_FOUND)
+	testing.expect_value(t, len(h.send_capture), 0)
+}
+
+@(test)
+test_a_send_to_children_stops_at_the_first_failed_child_and_returns_its_error :: proc(
+	t: ^testing.T,
+) {
+	h := create(test_state{}, test_behaviour)
+	defer destroy(&h)
+	s := get_state(&h)
+	add_child(&h, actod.PID(300))
+	add_child(&h, actod.PID(301))
+	add_child(&h, actod.PID(302))
+
+	fail_send(&h, actod.PID(301), .RECEIVER_BACKLOGGED)
+	send(&h, Test_Send_Children_Cmd{value = 5})
+	testing.expect_value(
+		t,
+		s.children_err,
+		actod.Send_Error.RECEIVER_BACKLOGGED,
+	)
+	testing.expect_value(t, sent_count(&h), 1)
+	expect_sent_to(&h, t, actod.PID(300), Test_Pong)
+}
+
+@(test)
+test_a_send_to_killed_children_returns_actor_not_found :: proc(t: ^testing.T) {
+	h := create(test_state{}, test_behaviour)
+	defer destroy(&h)
+	s := get_state(&h)
+	add_child(&h, actod.PID(300))
+	kill_pid(&h, actod.PID(300))
+
+	send(&h, Test_Send_Children_Cmd{value = 5})
+	testing.expect_value(t, s.children_err, actod.Send_Error.ACTOR_NOT_FOUND)
+	testing.expect_value(t, len(h.send_capture), 0)
+}
+
+@(test)
+test_an_ask_to_a_failed_pid_returns_its_error_and_the_next_ask_keeps_the_first_token :: proc(
+	t: ^testing.T,
+) {
+	h := create(test_state{}, test_behaviour)
+	defer destroy(&h)
+	s := get_state(&h)
+
+	fail_send(&h, actod.PID(50), .RECEIVER_BACKLOGGED)
+	send(&h, Test_Ask_Cmd{to = actod.PID(50)})
+	testing.expect_value(t, s.ask_err, actod.Send_Error.RECEIVER_BACKLOGGED)
+	testing.expect_value(t, s.ask_token, actod.Ask_Token(0))
+	testing.expect_value(t, len(h.send_capture), 0)
+
+	send(&h, Test_Ask_Cmd{to = actod.PID(51)})
+	testing.expect_value(t, s.ask_err, actod.Send_Error.OK)
+	testing.expect_value(t, s.ask_token, actod.Ask_Token(1))
+	testing.expect_value(t, len(h.send_capture), 1)
+}
+
+@(test)
+test_a_reply_to_a_failed_asker_returns_its_error_and_captures_nothing :: proc(
+	t: ^testing.T,
+) {
+	h := create(test_state{}, test_behaviour)
+	defer destroy(&h)
+	s := get_state(&h)
+	h.intercept.current_ask_token = 7
+	h.intercept.current_ask_from = 400
+
+	fail_send(&h, actod.PID(400), .RECEIVER_BACKLOGGED)
+	send(&h, Test_Reply_Cmd{})
+	testing.expect_value(t, s.reply_err, actod.Send_Error.RECEIVER_BACKLOGGED)
+	testing.expect_value(t, len(h.send_capture), 0)
+}
+
+@(test)
+test_a_reply_to_a_killed_asker_returns_actor_not_found :: proc(t: ^testing.T) {
+	h := create(test_state{}, test_behaviour)
+	defer destroy(&h)
+	s := get_state(&h)
+	h.intercept.current_ask_token = 7
+	h.intercept.current_ask_from = 400
+
+	kill_pid(&h, actod.PID(400))
+	send(&h, Test_Reply_Cmd{})
+	testing.expect_value(t, s.reply_err, actod.Send_Error.ACTOR_NOT_FOUND)
+	testing.expect_value(t, len(h.send_capture), 0)
 }
 
 @(test)

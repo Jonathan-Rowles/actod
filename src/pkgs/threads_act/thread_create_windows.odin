@@ -77,3 +77,11 @@ make_unstarted_thread_with_stack_size :: proc(
 
 	return t
 }
+
+thread_id_of :: proc(t: ^thread.Thread) -> uintptr {
+	return uintptr(t.win32_thread_id)
+}
+
+current_thread_id :: proc() -> uintptr {
+	return uintptr(win32.GetCurrentThreadId())
+}

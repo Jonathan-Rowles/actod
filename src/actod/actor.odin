@@ -41,7 +41,7 @@ Actor_State_Set :: bit_set[Actor_State]
 Send_Error :: enum {
 	OK = 0,
 	ACTOR_NOT_FOUND,
-	RECEIVER_BACKLOGGED, // Mailbox full or message pool exhausted, receiver not draining
+	RECEIVER_BACKLOGGED, // Mailbox full or message pool exhausted
 	MESSAGE_TOO_LARGE, // Message exceeds actor's configured page_size
 	SYSTEM_SHUTTING_DOWN,
 	NETWORK_ERROR,
@@ -233,6 +233,7 @@ Actor :: struct #align (CACHE_LINE_SIZE) {
 	spawned_closed:       bool,
 	children_lock:        sync.Mutex,
 	pending_stop_signals: ^Actor,
+	own_thread:           uintptr,
 }
 
 Panic_Jmp_Buf :: struct #align (16) {
@@ -320,6 +321,12 @@ actor_arena_slot_size :: proc(opts: Actor_Config) -> uint {
 		ARENA_FIXED_OVERHEAD
 	slot := max(uint(DEFAULT_ACTOR_SLOT_BYTES), uint(eager))
 	return slot
+}
+
+@(private)
+message_type_id :: #force_no_inline proc(msg: ^Message) -> typeid {
+	if msg.content == nil || msg.content == INLINE_NEEDS_FIXUP do return msg.inline_type
+	return (^Type_Header)(msg.content).type_id
 }
 
 @(private)
@@ -514,9 +521,11 @@ retry_local_send :: #force_no_inline proc(
 	co := coro.running()
 	if co == nil {
 		msg := msg
+		tid := message_type_id(&msg)
 		release_undelivered(actor, &msg, true)
 		log.errorf(
-			"send to %s failed: local mailbox is full and the sender cannot yield, receiver is not draining",
+			"send of %v to %s failed: local mailbox is full and the sender cannot yield, receiver is not draining",
+			tid,
 			actor_origin(to),
 			location = loc,
 		)
@@ -555,7 +564,6 @@ retry_local_send_loop :: proc(
 			return .ACTOR_NOT_FOUND
 		}
 		if target.local_write - target.local_read < LOCAL_MAILBOX_SIZE {
-			ensure_local_buf(target)
 			target.local_buf[target.local_write & (LOCAL_MAILBOX_SIZE - 1)] =
 				msg
 			target.local_write += 1
@@ -578,10 +586,12 @@ retry_local_send_loop :: proc(
 			observed_read = target.local_read
 			stall_start = mono_now()
 		} else if mono_since(stall_start) > SEND_STALL_TIMEOUT {
+			tid := message_type_id(&msg)
 			release_undelivered(target, &msg, true)
 			reclaim_unpin()
 			log.errorf(
-				"send to %s failed: local mailbox still full after %v with the receiver making no progress",
+				"send of %v to %s failed: local mailbox still full after %v with the receiver making no progress",
+				tid,
 				actor_origin(to),
 				SEND_STALL_TIMEOUT,
 				location = loc,
@@ -593,15 +603,16 @@ retry_local_send_loop :: proc(
 }
 
 @(private)
-ensure_local_buf :: #force_inline proc(actor: ^Actor) {
-	if actor.local_buf == nil {
-		raw, err := mem.alloc_bytes_non_zeroed(
-			size_of([LOCAL_MAILBOX_SIZE]Message),
-			align_of([LOCAL_MAILBOX_SIZE]Message),
-			actor.allocator,
-		)
-		if err == nil do actor.local_buf = cast(^[LOCAL_MAILBOX_SIZE]Message)raw_data(raw)
-	}
+ensure_local_buf :: #force_inline proc(actor: ^Actor) -> bool {
+	if actor.local_buf != nil do return true
+	raw, err := mem.alloc_bytes_non_zeroed(
+		size_of([LOCAL_MAILBOX_SIZE]Message),
+		align_of([LOCAL_MAILBOX_SIZE]Message),
+		actor.allocator,
+	)
+	if err != nil do return false
+	actor.local_buf = cast(^[LOCAL_MAILBOX_SIZE]Message)raw_data(raw)
+	return true
 }
 
 @(private)
@@ -615,9 +626,9 @@ push_to_mailbox :: #force_inline proc(
 	// local_buf and the MPSC: local drains first, so a split reorders them.
 	if current_worker != nil &&
 	   actor.pool_handle != nil &&
-	   actor.pool_handle.home_worker == current_worker {
+	   actor.pool_handle.home_worker == current_worker &&
+	   ensure_local_buf(actor) {
 		if actor.local_write - actor.local_read < LOCAL_MAILBOX_SIZE {
-			ensure_local_buf(actor)
 			actor.local_buf[actor.local_write & (LOCAL_MAILBOX_SIZE - 1)] = msg
 			actor.local_write += 1
 			if !sync.atomic_load_explicit(
@@ -645,7 +656,7 @@ push_to_mailbox :: #force_inline proc(
 		true,
 		nil,
 		0,
-		nil,
+		message_type_id(&blocked_msg),
 		nil,
 		0,
 		loc,
@@ -658,6 +669,7 @@ report_alloc_error :: #force_no_inline proc(
 	attempted_size: int,
 	pool: ^Pool,
 	to: PID,
+	tid: typeid,
 	loc := #caller_location,
 ) -> Send_Error {
 	switch err {
@@ -665,7 +677,8 @@ report_alloc_error :: #force_no_inline proc(
 		return .OK
 	case .SIZE_EXCEEDS_PAGE:
 		log.errorf(
-			"send to %s failed: message needs %d B but the receiver's page size is %d B. Raise page_size in make_actor_config() for that actor",
+			"send of %v to %s failed: message needs %d B but the receiver's page size is %d B. Raise page_size in make_actor_config() for that actor",
+			tid,
 			actor_origin(to),
 			attempted_size,
 			pool.page_size,
@@ -674,7 +687,8 @@ report_alloc_error :: #force_no_inline proc(
 		return .MESSAGE_TOO_LARGE
 	case .POOL_EXHAUSTED:
 		log.errorf(
-			"send to %s failed: message pool is at its %d page cap, receiver is not draining its mailbox",
+			"send of %v to %s failed: message pool is at its %d page cap, receiver is not draining its mailbox",
+			tid,
 			actor_origin(to),
 			pool.max_pages,
 			location = loc,
@@ -682,7 +696,8 @@ report_alloc_error :: #force_no_inline proc(
 		return .RECEIVER_BACKLOGGED
 	case .OUT_OF_MEMORY:
 		log.errorf(
-			"send to %s failed: the host is out of memory (could not allocate a %d B message page)",
+			"send of %v to %s failed: the host is out of memory (could not allocate a %d B message page)",
+			tid,
 			actor_origin(to),
 			attempted_size,
 			location = loc,
@@ -690,7 +705,8 @@ report_alloc_error :: #force_no_inline proc(
 		return .RECEIVER_BACKLOGGED
 	case .ALLOC_CONTENDED:
 		log.errorf(
-			"send to %s failed: message page allocation lost %d contended attempts, the pool is thrashing under load",
+			"send of %v to %s failed: message page allocation lost %d contended attempts, the pool is thrashing under load",
+			tid,
 			actor_origin(to),
 			MAX_ALLOC_RETRIES,
 			location = loc,
@@ -698,7 +714,8 @@ report_alloc_error :: #force_no_inline proc(
 		return .RECEIVER_BACKLOGGED
 	case .MALFORMED_PAYLOAD:
 		log.errorf(
-			"send to %s failed: network payload malformed (its length does not match the struct plus its variable data)",
+			"send of %v to %s failed: network payload malformed (its length does not match the struct plus its variable data)",
+			tid,
 			actor_origin(to),
 			location = loc,
 		)
@@ -1153,7 +1170,7 @@ send_from_payload_under_pin :: #force_inline proc(
 		info,
 		token,
 	)
-	if alloc_err != .OK do return report_alloc_error(alloc_err, attempted_size, &actor.pool, to_pid)
+	if alloc_err != .OK do return report_alloc_error(alloc_err, attempted_size, &actor.pool, to_pid, info.type_id)
 
 	return push_to_mailbox(actor, msg, to_pid)
 }
@@ -1188,7 +1205,7 @@ send_system_from_payload :: #force_inline proc(
 		payload,
 		info,
 	)
-	if alloc_err != .OK do return report_alloc_error(alloc_err, attempted_size, &actor.pool, to_pid)
+	if alloc_err != .OK do return report_alloc_error(alloc_err, attempted_size, &actor.pool, to_pid, info.type_id)
 
 	if !mpsc_push(&actor.system_mailbox, msg) {
 		log.errorf(

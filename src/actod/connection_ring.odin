@@ -2274,6 +2274,46 @@ get_connection_ring :: #force_inline proc(
 	return atomic_load_ring_ptr(&NODE.connection_rings[node_id])
 }
 
+Link_Info :: struct {
+	ready:  bool,
+	rings:  int,
+	queued: int,
+	room:   int,
+}
+
+@(require_results)
+get_link_info :: proc(node_id: Node_ID) -> (info: Link_Info, open: bool) {
+	ring := get_connection_ring(node_id)
+	if ring == nil do return {}, false
+
+	info.ready = sync.atomic_load(&ring.state) == .Ready
+	info.room = int(ring.send_slot_count)
+	count := min(
+		int(sync.atomic_load_explicit(&ring.pool.ring_count, .Acquire)),
+		MAX_POOL_RINGS,
+	)
+	for i in 0 ..< count {
+		member := atomic_load_ring_ptr(&ring.pool.rings[i])
+		if member != nil do note_link_ring(&info, member)
+	}
+	return info, true
+}
+
+@(private)
+note_link_ring :: proc(info: ^Link_Info, ring: ^Connection_Ring) {
+	completed := sync.atomic_load_explicit(&ring.send_complete_idx, .Acquire)
+	written := sync.atomic_load_explicit(&ring.send_write_idx, .Acquire)
+	slots := int(ring.send_slot_count)
+	queued := clamp(int(i32(written - completed)), 0, slots)
+	info.rings += 1
+	info.queued += queued
+	if info.rings == 1 {
+		info.room = slots - queued
+	} else {
+		info.room = min(info.room, slots - queued)
+	}
+}
+
 @(private)
 destroy_ring_if_quiesced :: proc(
 	ring: ^Connection_Ring,

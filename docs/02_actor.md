@@ -34,7 +34,7 @@ pid, ok := act.spawn("counter", Counter{}, counter_behaviour)
 
 ### Worker Affinity
 
-Actors on the same worker communicate ~3x faster. Use `affinity` to co-locate actors that communicate heavily:
+Actors on the same worker communicate ~2x faster. Use `affinity` to co-locate actors that communicate heavily:
 
 ```odin
 // By pid
@@ -182,17 +182,16 @@ handle_message = proc(d: ^Pricer, from: act.PID, msg: any) {
 ## Mailboxes
 
 Each actor has a single mailbox plus a dedicated system mailbox. Messages from the
-same sender are delivered in send order. A full mailbox blocks the sender (coroutine
-senders yield, dedicated threads sleep) for as long as the receiver keeps draining;
-`RECEIVER_BACKLOGGED` is returned only after the receiver has made no progress for
-`-define:ACTOD_SEND_STALL_TIMEOUT_MS` (default 100), never as a reorder or a silent
-drop.
+same sender are delivered in send order. A send to a full mailbox blocks.
+It fails with `RECEIVER_BACKLOGGED` after 100 ms, even if the receiver is draining.
+A full same-worker buffer fails only when the receiver stops draining. A full system
+mailbox fails at once. Nothing is reordered or silently dropped.
 
 Mailbox capacity is a compile-time constant, fixed for the actor's lifetime: the
 mailbox never grows, shrinks, or reallocates.
 
 ```odin
-// Global default: 64 slots, overridable at build time.
+// Global default: 32 slots, overridable at build time.
 // odin build . -define:ACTOD_MAILBOX_SIZE=1024
 
 // Per actor: pass a compile-time power of two to spawn_sized.

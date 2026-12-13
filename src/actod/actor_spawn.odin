@@ -15,7 +15,12 @@ import "core:thread"
 
 @(private)
 spawn_fail :: proc(actor: ^Actor, pid: PID) {
-	if pid != 0 do remove(&NODE.actor_registry, pid)
+	if pid != 0 {
+		remove(&NODE.actor_registry, pid)
+		reclaim_retire(actor)
+		reclaim_scan()
+		return
+	}
 	actor_arena_release(&actor.arena, &actor.arena_slot)
 	free(actor, actor_system_allocator)
 }
@@ -324,6 +329,7 @@ when ODIN_TEST {
 		stored_thread: ^thread.Thread,
 	)
 	dedicated_thread_reap_hook: proc(pid: PID, joins_thread: bool)
+	actor_registered_hook: proc(pid: PID, name: string)
 }
 
 @(private)
@@ -381,6 +387,9 @@ spawn_erased :: proc(
 	if !allocated {
 		spawn_fail(actor, 0)
 		return 0, false
+	}
+	when ODIN_TEST {
+		if actor_registered_hook != nil do actor_registered_hook(pid, name)
 	}
 	if spawning_node_actor {
 		spawning_node_actor = false
@@ -446,6 +455,10 @@ spawn_erased :: proc(
 			return 0, false
 		}
 		actor.thread = dedicated_thread
+		sync.atomic_store(
+			&actor.own_thread,
+			threads_act.thread_id_of(dedicated_thread),
+		)
 		when ODIN_TEST {
 			if dedicated_thread_starting_hook != nil do dedicated_thread_starting_hook(pid, actor.thread)
 		}

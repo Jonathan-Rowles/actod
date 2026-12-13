@@ -68,6 +68,15 @@ Hot_API :: struct {
 	),
 	node_shutdown:            proc(loc: runtime.Source_Code_Location),
 	await_signal:             proc(),
+	list_actors:              proc(
+		allocator: runtime.Allocator,
+	) -> (
+		[]Actor_Info,
+		runtime.Allocator_Error,
+	),
+	get_worker_threads:       proc(out: []uintptr) -> int,
+	get_runtime_memory:       proc() -> Runtime_Memory,
+	request_shutdown:         proc() -> bool,
 	node_failed:              proc() -> bool,
 	sim_pump:                 proc() -> bool,
 	sim_seed:                 proc(seed: u64),
@@ -182,6 +191,10 @@ Hot_API :: struct {
 		msg: any,
 		loc: runtime.Source_Code_Location,
 	),
+	is_node_subscribed:       proc(
+		node_id: Node_ID,
+		actor_type: Actor_Type,
+	) -> bool,
 	get_subscriber_count:     proc(actor_type: Actor_Type) -> u32,
 	subscribe_topic:          proc(
 		topic: ^Topic,
@@ -216,6 +229,8 @@ Hot_API :: struct {
 	),
 	get_node_info:            proc(node_id: Node_ID) -> (Node_Info, bool),
 	get_node_by_name:         proc(name: string) -> (Node_ID, bool),
+	get_node_incarnation:     proc(name: string) -> (u64, bool),
+	get_link_info:            proc(node_id: Node_ID) -> (Link_Info, bool),
 	unregister_node:          proc(node_id: Node_ID),
 	start_listening:          proc(
 		port: int,
@@ -230,6 +245,9 @@ Hot_API :: struct {
 	),
 	stop_observer:            proc(),
 	trigger_stats_collection: proc(loc: runtime.Source_Code_Location) -> bool,
+	clear_terminated_stats:   proc(
+		loc: runtime.Source_Code_Location,
+	) -> Send_Error,
 	subscribe_to_stats:       proc(
 		loc: runtime.Source_Code_Location,
 	) -> (

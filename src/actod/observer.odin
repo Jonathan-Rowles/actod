@@ -498,6 +498,10 @@ observer_request :: proc(
 	return err == .OK
 }
 
+clear_terminated_stats :: proc(loc := #caller_location) -> Send_Error {
+	return send_message(NODE.observer_pid, Clear_Terminated_Stats{}, loc)
+}
+
 trigger_stats_collection :: proc(loc := #caller_location) -> bool {
 	return observer_request(
 		Trigger_Collection{},

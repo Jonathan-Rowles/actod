@@ -120,6 +120,7 @@ exercise_node_api :: proc() {
 	_ = act.unsubscribe_type(sub)
 	_ = act.unsubscribe(sub)
 	_ = act.get_subscriber_count(actor_type)
+	_ = act.is_node_subscribed(0, actor_type)
 
 	topic_sub, topic_ok := act.subscribe_topic(&probe_topic)
 	if topic_ok {
@@ -137,12 +138,15 @@ exercise_node_api :: proc() {
 	)
 	_, _ = act.get_node_info(remote_node)
 	_, _ = act.get_node_by_name("other-node")
+	_, _ = act.get_node_incarnation("other-node")
+	_, _ = act.get_link_info(remote_node)
 	act.unregister_node(remote_node)
 	log.info(act.get_local_node_pid(), act.get_local_node_name())
 	_ = act.start_listening(0)
 
 	_, _ = act.start_observer()
 	_ = act.trigger_stats_collection()
+	_ = act.clear_terminated_stats()
 	stats_sub, _ := act.subscribe_to_stats()
 	_ = act.unsubscribe(stats_sub)
 	act.stop_observer()
@@ -151,6 +155,12 @@ exercise_node_api :: proc() {
 	_ = act.is_log_level_enabled(.Info)
 	_ = act.get_current_log_config()
 	_ = act.get_node_log_ctx()
+	_ = act.request_shutdown()
+	_ = act.get_runtime_memory()
+	worker_threads: [4]uintptr
+	_ = act.get_worker_threads(worker_threads[:])
+	listed, _ := act.list_actors()
+	delete(listed)
 
 	act.sim_seed(0)
 	_ = act.sim_pump()

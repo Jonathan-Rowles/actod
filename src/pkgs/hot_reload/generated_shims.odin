@@ -10,6 +10,8 @@ import "core:time"
 import "core:net"
 import "core:sync"
 
+ACTOR_INFO_NAME_BYTES :: 128
+
 ACTOR_TYPE_UNTYPED :: Actor_Type(0)
 
 Actor_Behaviour :: struct($T: typeid) {
@@ -56,6 +58,18 @@ Actor_Config :: struct {
 	use_dedicated_os_thread:        bool,
 	stack_size_dedicated_os_thread: int,
 	loc:                            runtime.Source_Code_Location,
+}
+
+Actor_Info :: struct {
+	pid:             PID,
+	name:            [ACTOR_INFO_NAME_BYTES]byte,
+	name_len:        u8,
+	worker:          int,
+	own_thread:      uintptr,
+	mailbox_size:    int,
+	own_arena:       []byte,
+	spill:           []byte,
+	spill_committed: uint,
 }
 
 Actor_Ref :: union {
@@ -145,15 +159,23 @@ Inbound_Control :: enum u8 {
 Inbound_Filter :: #type proc(message: Inbound_Message) -> bool
 
 Inbound_Message :: struct {
-	from_node: Node_ID,
-	from:      PID,
-	to:        PID,
-	to_name:   string,
-	type_id:   typeid,
-	system:    bool,
-	broadcast: bool,
-	lifecycle: bool,
-	control:   Inbound_Control,
+	from_node:    Node_ID,
+	from:         PID,
+	to:           PID,
+	to_name:      string,
+	type_id:      typeid,
+	system:       bool,
+	broadcast:    bool,
+	lifecycle:    bool,
+	subscription: bool,
+	control:      Inbound_Control,
+}
+
+Link_Info :: struct {
+	ready:  bool,
+	rings:  int,
+	queued: int,
+	room:   int,
 }
 
 Log_Callback :: proc(
@@ -176,6 +198,8 @@ Log_Config :: struct {
 Log_Flush :: proc()
 
 MAX_ACTOR_NAME_LEN :: 32
+
+MAX_NODES :: 256
 
 MAX_SNAPSHOT_ACTORS :: 64
 
@@ -212,6 +236,7 @@ Node_Info :: struct {
 	origin:      Node_Origin,
 	incarnation: u64,
 	gossip:      Gossip_Window,
+	gone:        bool,
 }
 
 Node_Origin :: enum u8 {
@@ -238,6 +263,14 @@ Restart_Policy :: enum {
 	PERMANENT,
 	TRANSIENT,
 	TEMPORARY,
+}
+
+Runtime_Memory :: struct {
+	actor_slab:         []byte,
+	coro_slab:          []byte,
+	registry_entries:   []byte,
+	registry_free_list: []byte,
+	registry_names:     []byte,
 }
 
 SPAWN :: proc(name: string, parent_pid: PID) -> (PID, bool)
@@ -390,6 +423,10 @@ Hot_API :: struct {
 	node_init:                 proc(name: string, opts: System_Config, loc: runtime.Source_Code_Location),
 	node_shutdown:             proc(loc: runtime.Source_Code_Location),
 	await_signal:              proc(),
+	list_actors:               proc(allocator: runtime.Allocator) -> ([]Actor_Info, runtime.Allocator_Error),
+	get_worker_threads:        proc(out: []uintptr) -> int,
+	get_runtime_memory:        proc() -> Runtime_Memory,
+	request_shutdown:          proc() -> bool,
 	node_failed:               proc() -> bool,
 	sim_pump:                  proc() -> bool,
 	sim_seed:                  proc(seed: u64),
@@ -441,6 +478,7 @@ Hot_API :: struct {
 	subscribe_type:            proc(actor_type: Actor_Type, loc: runtime.Source_Code_Location) -> (Subscription, bool),
 	unsubscribe_type:          proc(sub: Subscription, loc: runtime.Source_Code_Location) -> bool,
 	broadcast:                 proc(msg: any, loc: runtime.Source_Code_Location),
+	is_node_subscribed:        proc(node_id: Node_ID, actor_type: Actor_Type) -> bool,
 	get_subscriber_count:      proc(actor_type: Actor_Type) -> u32,
 	subscribe_topic:           proc(topic: ^Topic, loc: runtime.Source_Code_Location) -> (Topic_Subscription, bool),
 	unsubscribe_topic:         proc(sub: Topic_Subscription, loc: runtime.Source_Code_Location) -> bool,
@@ -455,11 +493,14 @@ Hot_API :: struct {
 	) -> (Node_ID, bool),
 	get_node_info:             proc(node_id: Node_ID) -> (Node_Info, bool),
 	get_node_by_name:          proc(name: string) -> (Node_ID, bool),
+	get_node_incarnation:      proc(name: string) -> (u64, bool),
+	get_link_info:             proc(node_id: Node_ID) -> (Link_Info, bool),
 	unregister_node:           proc(node_id: Node_ID),
 	start_listening:           proc(port: int, loc: runtime.Source_Code_Location) -> bool,
 	start_observer:            proc(collection_interval: time.Duration, loc: runtime.Source_Code_Location) -> (PID, bool),
 	stop_observer:             proc(),
 	trigger_stats_collection:  proc(loc: runtime.Source_Code_Location) -> bool,
+	clear_terminated_stats:    proc(loc: runtime.Source_Code_Location) -> Send_Error,
 	subscribe_to_stats:        proc(loc: runtime.Source_Code_Location) -> (Subscription, bool),
 	set_log_level:             proc(level: log.Level),
 	is_log_level_enabled:      proc(level: log.Level) -> bool,
@@ -516,6 +557,22 @@ node_shutdown :: proc(loc: runtime.Source_Code_Location = #caller_location) {
 
 await_signal :: proc() {
 	hot_api.await_signal()
+}
+
+list_actors :: proc(allocator: runtime.Allocator = context.allocator) -> ([]Actor_Info, runtime.Allocator_Error) {
+	return hot_api.list_actors(allocator)
+}
+
+get_worker_threads :: proc(out: []uintptr) -> int {
+	return hot_api.get_worker_threads(out)
+}
+
+get_runtime_memory :: proc() -> Runtime_Memory {
+	return hot_api.get_runtime_memory()
+}
+
+request_shutdown :: proc() -> bool {
+	return hot_api.request_shutdown()
 }
 
 node_failed :: proc() -> bool {
@@ -732,6 +789,10 @@ broadcast :: proc(msg: $T, loc: runtime.Source_Code_Location = #caller_location)
 	hot_api.broadcast(msg, loc)
 }
 
+is_node_subscribed :: proc(node_id: Node_ID, actor_type: Actor_Type) -> bool {
+	return hot_api.is_node_subscribed(node_id, actor_type)
+}
+
 get_subscriber_count :: proc(actor_type: Actor_Type) -> u32 {
 	return hot_api.get_subscriber_count(actor_type)
 }
@@ -764,6 +825,14 @@ get_node_by_name :: proc(name: string) -> (Node_ID, bool) {
 	return hot_api.get_node_by_name(name)
 }
 
+get_node_incarnation :: proc(name: string) -> (u64, bool) {
+	return hot_api.get_node_incarnation(name)
+}
+
+get_link_info :: proc(node_id: Node_ID) -> (Link_Info, bool) {
+	return hot_api.get_link_info(node_id)
+}
+
 unregister_node :: proc(node_id: Node_ID) {
 	hot_api.unregister_node(node_id)
 }
@@ -782,6 +851,10 @@ stop_observer :: proc() {
 
 trigger_stats_collection :: proc(loc: runtime.Source_Code_Location = #caller_location) -> bool {
 	return hot_api.trigger_stats_collection(loc)
+}
+
+clear_terminated_stats :: proc(loc: runtime.Source_Code_Location = #caller_location) -> Send_Error {
+	return hot_api.clear_terminated_stats(loc)
 }
 
 subscribe_to_stats :: proc(loc: runtime.Source_Code_Location = #caller_location) -> (Subscription, bool) {

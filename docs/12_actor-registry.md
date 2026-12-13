@@ -36,6 +36,26 @@ actor_type := act.get_pid_actor_type(pid)
 
 `get_actor_name` returns a borrowed string that points into the actor's memory, without allocating. It stays valid while that actor is alive, renames included (a concurrent rename yields the old name or the new one, never a mix), and can be reclaimed once the actor stops, so copy it if you keep it. It returns `"<unknown>"` for a pid that is not a live local actor.
 
+## Listing Actors
+
+```odin
+actors, err := act.list_actors(context.temp_allocator)
+for &actor in actors {
+    name := string(actor.name[:actor.name_len])
+}
+```
+
+`list_actors` returns one `Actor_Info` per live local actor. The caller owns the slice. Call it while the node is up.
+
+- `name`: cut to `ACTOR_INFO_NAME_BYTES`.
+- `worker`: the pool worker's index, or -1 when it has none.
+- `own_thread`: the actor's own OS thread, or 0.
+- `mailbox_size`: messages waiting from other workers. Same-worker and system messages are not counted.
+- `own_arena`: the actor's memory when it is outside the slab, else nil.
+- `spill`: extra memory taken once the arena was full, else nil. `spill_committed` is how much is committed.
+
+Do not read through `own_arena` or `spill`. The actor may already be gone.
+
 ## Capacity
 
 The registry starts at a configurable size (default 256) and doubles whenever it fills, up to a hard ceiling of 1M entries. Growth commits more of an address range that was reserved up front, so raising the initial size only avoids the first few doublings; it does not change the ceiling.

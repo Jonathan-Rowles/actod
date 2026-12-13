@@ -43,7 +43,12 @@ subscribe_type :: proc(actor_type: Actor_Type) -> (Subscription, bool)
 unsubscribe :: proc(sub: Subscription) -> bool
 broadcast :: proc(msg: $T)
 get_subscriber_count :: proc(actor_type: Actor_Type) -> u32
+is_node_subscribed :: proc(node_id: Node_ID, actor_type: Actor_Type) -> bool
 ```
+
+## Remote subscribers
+
+`is_node_subscribed` says whether a remote node has a subscriber to the type. It is false for the local node and for unknown nodes. Safe from any thread.
 
 ## Details
 

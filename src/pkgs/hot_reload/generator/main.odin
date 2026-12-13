@@ -1206,6 +1206,8 @@ expr_to_string :: proc(expr: ^ast.Expr) -> string {
 	case ^ast.Implicit_Selector_Expr:
 		if e.field != nil do return fmt.aprintf(".%s", e.field.name)
 		return ".?"
+	case ^ast.Implicit:
+		return e.tok.text
 	}
 
 	return "?"

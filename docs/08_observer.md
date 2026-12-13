@@ -25,6 +25,14 @@ act.stop_observer()
 act.trigger_stats_collection()
 ```
 
+Terminated actors stay in every snapshot until cleared:
+
+```odin
+err := act.clear_terminated_stats()
+```
+
+It returns `.ACTOR_NOT_FOUND` when no observer is running.
+
 ## Subscribing to Snapshots
 
 ```odin
@@ -62,6 +70,7 @@ Per actor:
 start_observer :: proc(collection_interval: time.Duration = 0) -> (PID, bool)
 stop_observer :: proc()
 trigger_stats_collection :: proc() -> bool
+clear_terminated_stats :: proc() -> Send_Error
 subscribe_to_stats :: proc() -> (Subscription, bool)
 unsubscribe :: proc(sub: Subscription) -> bool
 ```

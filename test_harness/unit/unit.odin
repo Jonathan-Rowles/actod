@@ -173,6 +173,15 @@ fail_set_timer :: proc(h: ^Test_Harness($T), fail := true) {
 	h.intercept.fail_set_timer = fail
 }
 
+fail_send :: proc(
+	h: ^Test_Harness($T),
+	pid: actod.PID,
+	err: actod.Send_Error,
+) {
+	h.intercept.fail_send_to = u64(pid)
+	h.intercept.fail_send_error = ti.Send_Error(err)
+}
+
 fail_spawn :: proc(h: ^Test_Harness($T), name_prefix: string) {
 	h.intercept.fail_spawn_prefix = name_prefix
 }

@@ -77,35 +77,28 @@ dial_with_a_failed_make :: proc(
 	if !listening do return
 	defer net.close(listener)
 
-	timers: [dynamic]ti.Captured_Timer
-	defer delete(timers)
-	intercept := ti.Test_Intercept {
-		timer_capture = &timers,
-		fail_make     = make_name,
-	}
-	lines := Owned_Lines {
-		owned    = owned_line,
-		previous = context.logger,
-	}
-	context.logger = own_lines(&lines)
-
-	data := Connection_Actor_Data {
-		node_id               = 9,
-		reconnect_retry_delay = 2 * time.Second,
-	}
-	ti.test_intercept = &intercept
-	connection_handle_message(
-		&data,
-		0,
-		Connect_Request{node_id = 9, address = endpoint},
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
+		t,
+		&h,
+		"dialling connection",
+		Connection_Actor_Data{reconnect_retry_delay = 2 * time.Second},
+		Connection_Actor_Behaviour,
+		owned_line,
 	)
-	ti.test_intercept = nil
+	if !opened do return
+	h.intercept.fail_make = make_name
+	runtime_actor_queue(&h, Connect_Request{node_id = 9, address = endpoint})
+	runtime_actor_run(&h)
 
-	testing.expect_value(t, lines.seen, 1)
+	data := runtime_actor_data(&h, Connection_Actor_Data)
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
+	testing.expect_value(t, h.owned_seen, 1)
 	testing.expect_value(t, data.state, Connection_State.Failed)
 	testing.expect_value(t, data.tcp_socket, net.TCP_Socket(0))
-	if testing.expect_value(t, len(timers), 1) {
-		testing.expect_value(t, timers[0].interval, 2 * time.Second)
+	if testing.expect_value(t, h.snapshot.timers, 1) {
+		testing.expect_value(t, h.timers[0].interval, 2 * time.Second)
 	}
 }
 
@@ -169,37 +162,36 @@ a_dial_whose_auth_proof_cannot_be_allocated_is_refused_and_retried :: proc(
 	peer := thread.create_and_start_with_data(&listener, answer_one_hello)
 	defer thread.destroy(peer)
 
-	timers: [dynamic]ti.Captured_Timer
-	defer delete(timers)
-	intercept := ti.Test_Intercept {
-		timer_capture = &timers,
-		fail_make     = "auth proof",
-	}
-	lines := Owned_Lines {
-		owned    = "Cannot send the auth proof to node " + AUTH_PEER_NAME,
-		previous = context.logger,
-	}
-	context.logger = own_lines(&lines)
-
-	data := Connection_Actor_Data {
-		node_id               = 9,
-		reconnect_retry_delay = 2 * time.Second,
-		auth_password         = "auth password",
-	}
-	ti.test_intercept = &intercept
-	connection_handle_message(
-		&data,
-		0,
-		Connect_Request{node_id = 9, address = endpoint},
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
+		t,
+		&h,
+		"authenticating connection",
+		Connection_Actor_Data {
+			reconnect_retry_delay = 2 * time.Second,
+			auth_password = "auth password",
+		},
+		Connection_Actor_Behaviour,
+		"Cannot send the auth proof to node " + AUTH_PEER_NAME,
 	)
-	ti.test_intercept = nil
+	if !opened {
+		net.close(listener)
+		thread.join(peer)
+		return
+	}
+	h.intercept.fail_make = "auth proof"
+	runtime_actor_queue(&h, Connect_Request{node_id = 9, address = endpoint})
+	runtime_actor_run(&h)
 	thread.join(peer)
 
-	testing.expect_value(t, lines.seen, 1)
+	data := runtime_actor_data(&h, Connection_Actor_Data)
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
+	testing.expect_value(t, h.owned_seen, 1)
 	testing.expect_value(t, data.state, Connection_State.Failed)
 	testing.expect_value(t, data.tcp_socket, net.TCP_Socket(0))
-	if testing.expect_value(t, len(timers), 1) {
-		testing.expect_value(t, timers[0].interval, 2 * time.Second)
+	if testing.expect_value(t, h.snapshot.timers, 1) {
+		testing.expect_value(t, h.timers[0].interval, 2 * time.Second)
 	}
 }
 
@@ -211,6 +203,8 @@ scale_up_ring_config :: Connection_Ring_Config {
 	max_pool_rings   = 4,
 }
 
+SCALE_UP_NODE_ID :: Node_ID(12)
+
 @(test)
 a_pool_scale_up_whose_hello_cannot_be_allocated_adds_no_ring :: proc(
 	t: ^testing.T,
@@ -219,37 +213,40 @@ a_pool_scale_up_whose_hello_cannot_be_allocated_adds_no_ring :: proc(
 	if !listening do return
 	defer net.close(listener)
 
-	pool := make_connection_pool(12, scale_up_ring_config)
-	defer free(pool)
-	ring := make_connection_ring(scale_up_ring_config)
-	if !testing.expect(t, ring != nil, "could not create the ring") do return
-	defer destroy_connection_ring(ring)
-	ring.pool = pool
-	atomic_store_ring_ptr(&pool.rings[0], ring)
-	sync.atomic_store(&pool.ring_count, u32(1))
+	ring := runtime_actor_open_node_ring(
+		t,
+		SCALE_UP_NODE_ID,
+		scale_up_ring_config,
+	)
+	if ring == nil do return
+	pool := ring.pool
+	defer runtime_actor_close_node_ring(SCALE_UP_NODE_ID)
 
-	intercept := ti.Test_Intercept {
-		fail_make = "hello",
-	}
-	lines := Owned_Lines {
-		owned    = "Pool scale-up: cannot build the HELLO for node 12",
-		previous = context.logger,
-	}
-	context.logger = own_lines(&lines)
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
+		t,
+		&h,
+		"scaling connection",
+		Connection_Actor_Data {
+			node_id = SCALE_UP_NODE_ID,
+			state = .Connected,
+			address = endpoint,
+			peer_join_token = 12345,
+			peer_listen_port = u16(endpoint.port),
+			ring_config = scale_up_ring_config,
+		},
+		Connection_Actor_Behaviour,
+		"Pool scale-up: cannot build the HELLO for node 12",
+	)
+	if !opened do return
+	h.intercept.fail_make = "hello"
+	runtime_actor_queue(&h, Scale_Up_Request{})
+	runtime_actor_run(&h)
 
-	data := Connection_Actor_Data {
-		node_id          = 12,
-		state            = .Connected,
-		address          = endpoint,
-		ring             = ring,
-		peer_join_token  = 12345,
-		peer_listen_port = u16(endpoint.port),
-	}
-	ti.test_intercept = &intercept
-	connection_handle_message(&data, 0, Scale_Up_Request{})
-	ti.test_intercept = nil
-
-	testing.expect_value(t, lines.seen, 1)
+	data := runtime_actor_data(&h, Connection_Actor_Data)
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
+	testing.expect_value(t, h.owned_seen, 1)
 	testing.expect_value(t, pool_active_count(pool), 1)
 	testing.expect_value(t, data.state, Connection_State.Connected)
 }

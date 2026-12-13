@@ -42,6 +42,18 @@ Type_Subscriber_List :: struct {
 	remote_node_sub_count: [MAX_NODES]u32,
 }
 
+@(require_results)
+is_node_subscribed :: proc(node_id: Node_ID, actor_type: Actor_Type) -> bool {
+	if node_id >= MAX_NODES do return false
+	return(
+		sync.atomic_load_explicit(
+			&NODE.type_subscribers[actor_type].remote_node_sub_count[node_id],
+			.Acquire,
+		) >
+		0 \
+	)
+}
+
 @(private)
 alloc_subscriber_block :: proc(
 	capacity: u32,

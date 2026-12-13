@@ -64,7 +64,7 @@ Bench sources live under [`benchmarks/`](benchmarks/). `make bench-single`, `mak
 
 **Distributed actors.** Local and remote `send_message` look the same. PID carries the node id; routing is internal. Lifecycle gossip keeps proxy registries filled on every node. `.OK` only means the target node's send buffer took the message (including while that node is offline and buffering for reconnect). It is not "delivered" and not "reachable". [Networking](docs/10_network.md), [Delivery Semantics](docs/14_delivery-semantics.md).
 
-**Mailboxes.** Per actor, plus a system mailbox that runs first. Size is compile-time (default 32; `-define:ACTOD_MAILBOX_SIZE=N` or `act.spawn_sized(...)`). No runtime resize. Same-sender order is preserved. Full mailbox stalls the sender while the receiver drains; `RECEIVER_BACKLOGGED` only if the receiver is stuck. No silent drops, no reordering.
+**Mailboxes.** Per actor, plus a system mailbox that runs first. Size is compile-time (default 32; `-define:ACTOD_MAILBOX_SIZE=N` or `act.spawn_sized(...)`). No runtime resize. Same-sender order is preserved. A send to a full mailbox blocks, then fails with `RECEIVER_BACKLOGGED` after 100 ms. No silent drops, no reordering.
 
 **Pub/sub.** Type-based (global, default cap 16384 subscribers, `-define:ACTOD_MAX_SUBSCRIBERS_PER_TYPE=N`) and topic-based (a `Topic` var/field, cap 64). Type pub/sub crosses nodes: one send per remote node that cares, then local fan-out there. Topics stay on-node.
 
@@ -74,7 +74,7 @@ Bench sources live under [`benchmarks/`](benchmarks/). `make bench-single`, `mak
 
 **Observer.** Interval stats per actor (counts, depths, uptime, per-sender/recipient), pushed to subscribers.
 
-**Execution.** Default is pooled coroutines. `use_dedicated_os_thread` for blocking I/O or heavy CPU. `affinity` pins chatty actors onto the same worker (often up to ~2x on small messages).
+**Execution.** Default is pooled coroutines. `use_dedicated_os_thread` for blocking I/O or heavy CPU. `affinity` pins chatty actors onto the same worker (~2x faster on small messages).
 
 **Test harness.** Single-actor unit harness (sync, no threads, virtual time) and multi-actor sim with deterministic delivery, faults, and a virtual clock that squishes timer races into microseconds. [Test Harness](docs/13_test-harness.md).
 

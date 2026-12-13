@@ -1261,3 +1261,51 @@ test_a_local_handle_under_a_peer_node_id_resolves_to_nothing :: proc(
 	_, local_found := get(test_registry, local_pid)
 	testing.expect(t, local_found, "the local pid still resolves")
 }
+
+@(test)
+test_a_reused_registry_slot_forgets_the_last_actors_home_worker :: proc(
+	t: ^testing.T,
+) {
+	test_registry := make_test_registry()
+	defer free(test_registry)
+	clear(test_registry)
+
+	first, first_added := add(test_registry, rawptr(uintptr(1)), "first")
+	testing.expect(t, first_added)
+	set_entry_home_worker(test_registry, first, 3)
+	_, placed_on, placed := get_relaxed_loc(test_registry, first)
+	testing.expect(t, placed)
+	testing.expect_value(t, placed_on, i32(4))
+
+	remove(test_registry, first)
+	second, second_added := add(test_registry, rawptr(uintptr(2)), "second")
+	testing.expect(t, second_added)
+	first_handle, _ := unpack_pid(first)
+	second_handle, _ := unpack_pid(second)
+	testing.expect_value(t, second_handle.idx, first_handle.idx)
+	testing.expect(t, second != first)
+
+	_, home_worker, found := get_relaxed_loc(test_registry, second)
+	testing.expect(t, found)
+	testing.expect_value(t, home_worker, i32(0))
+}
+
+@(test)
+test_a_fresh_registry_slot_starts_without_a_home_worker :: proc(
+	t: ^testing.T,
+) {
+	test_registry := make_test_registry()
+	defer free(test_registry)
+	clear(test_registry)
+
+	first_slot :: 1
+	sync.atomic_store(&test_registry.items[first_slot].home_worker, 5)
+	pid, added := add(test_registry, rawptr(uintptr(1)), "fresh")
+	testing.expect(t, added)
+	handle, _ := unpack_pid(pid)
+	testing.expect_value(t, handle.idx, u32(first_slot))
+
+	_, home_worker, found := get_relaxed_loc(test_registry, pid)
+	testing.expect(t, found)
+	testing.expect_value(t, home_worker, i32(0))
+}

@@ -1343,6 +1343,7 @@ test_system_types_carry_the_wire_policy_their_exchange_needs :: proc(
 		{Reload_Behaviour, .Local_Only},
 		{Connect_Request, .Local_Only},
 		{Close_Connection, .Local_Only},
+		{Node_Gone, .Local_Only},
 		{Start_Receiving, .Local_Only},
 		{Remote_Message, .Local_Only},
 		{Scale_Up_Request, .Local_Only},
@@ -1379,58 +1380,37 @@ test_system_types_carry_the_wire_policy_their_exchange_needs :: proc(
 }
 
 @(private)
-Refusal_Capture :: struct {
-	refusals:     int,
-	names_type:   string,
-	type_matched: bool,
-}
-
-@(private)
-capture_refusal_logs :: proc(
-	data: rawptr,
-	level: log.Level,
-	text: string,
-	options: log.Options,
-	location := #caller_location,
-) {
-	capture := (^Refusal_Capture)(data)
-	if level == .Warning && strings.has_prefix(text, "Refused ") {
-		capture.refusals += 1
-		capture.type_matched = strings.has_prefix(text, capture.names_type)
-	}
-}
-
-@(private)
-fan_task_refusals_from_peer :: proc(type_id: typeid) -> Refusal_Capture {
+fan_task_refusals_from_peer :: proc(t: ^testing.T, type_id: typeid) -> int {
 	info, _ := get_type_info_ptr(type_id)
-	capture := Refusal_Capture {
-		names_type = fmt.tprintf("Refused a %s from node", info.name),
-	}
 	peer_pid := pack_pid(Handle{idx = 1, gen = 1}, Node_ID(NODE.node_id + 7))
-	context.logger = log.Logger {
-		procedure    = capture_refusal_logs,
-		data         = &capture,
-		lowest_level = .Debug,
-	}
-	fan_data: Fanout_Data
-	fanout_handle_message(
-		&fan_data,
-		peer_pid,
-		Fan_Task{from_pid = peer_pid, type_hash = info.type_hash, end = 1},
+
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
+		t,
+		&h,
+		"fan-out",
+		Fanout_Data{},
+		Fanout_Behaviour,
+		fmt.tprintf("Refused a %s from node", info.name),
 	)
-	return capture
+	if !opened do return -1
+	runtime_actor_queue(
+		&h,
+		Fan_Task{from_pid = peer_pid, type_hash = info.type_hash, end = 1},
+		from = peer_pid,
+	)
+	runtime_actor_run(&h)
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
+	return h.owned_seen
 }
 
 @(test)
 test_fan_task_from_a_peer_cannot_deliver_a_local_only_type :: proc(
 	t: ^testing.T,
 ) {
-	refused := fan_task_refusals_from_peer(Add_Child)
-	testing.expect_value(t, refused.refusals, 1)
-	testing.expect(t, refused.type_matched, "the refusal names Add_Child")
-
-	accepted := fan_task_refusals_from_peer(PID)
-	testing.expect_value(t, accepted.refusals, 0)
+	testing.expect_value(t, fan_task_refusals_from_peer(t, Add_Child), 1)
+	testing.expect_value(t, fan_task_refusals_from_peer(t, PID), 0)
 }
 
 Nested_Union_Variant :: struct {

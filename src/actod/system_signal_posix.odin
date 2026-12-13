@@ -1,7 +1,6 @@
 #+build linux, darwin, freebsd, openbsd, netbsd
 package actod
 
-import "core:sync"
 import "core:sys/posix"
 
 @(private)
@@ -10,7 +9,7 @@ setup_signal_handler :: proc() {
 	NODE.signal_handler_installed = true
 
 	signal_handler :: proc "c" (sig: posix.Signal) {
-		if sync.atomic_exchange(&NODE.stop_requested, true) {
+		if !post_stop_request() {
 			install_signal_action(
 				.SIGINT,
 				cast(proc "c" (_: posix.Signal))posix.SIG_DFL,
@@ -20,10 +19,7 @@ setup_signal_handler :: proc() {
 				cast(proc "c" (_: posix.Signal))posix.SIG_DFL,
 			)
 			posix.raise(sig)
-			return
 		}
-		sync.atomic_sema_post(&NODE.signal_wake)
-		sync.atomic_sema_post(&NODE.signal_relay_wake)
 	}
 
 	install_signal_action(.SIGINT, signal_handler)

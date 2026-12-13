@@ -134,6 +134,7 @@ init_system_messages :: proc "contextless" () {
 	register_internal_message_type(Start_Receiving, .Local_Only)
 	register_internal_message_type(Rename_Actor, .Local_Only)
 	register_internal_message_type(Close_Connection, .Local_Only)
+	register_internal_message_type(Node_Gone, .Local_Only)
 	register_internal_message_type(Actor_Spawned_Broadcast, .Connection_Stream)
 	register_internal_message_type(
 		Actor_Terminated_Broadcast,
@@ -184,6 +185,7 @@ terminate_system :: proc(data: ^Node_Actor_Data) {
 	}
 	NODE.connection_actors = {}
 	NODE.outgoing_without_socket = {}
+	NODE.close_requests = {}
 	NODE.lifecycle_stream_peers = {}
 	if NODE.fanout_pids != nil {
 		delete(NODE.fanout_pids, get_system_allocator())
@@ -237,6 +239,7 @@ Node_State :: struct {
 	node_registry_lock:       sync.RW_Mutex,
 	connection_actors:        [MAX_NODES]PID,
 	outgoing_without_socket:  [MAX_NODES]PID,
+	close_requests:           [MAX_NODES]PID,
 	lifecycle_stream_peers:   [MAX_NODES]bool,
 	fanout_pids:              []PID,
 	fanout_claim:             u32,
@@ -415,6 +418,7 @@ node_init :: proc(name: string, opts := NODE.config, loc := #caller_location) {
 
 	NODE.connection_actors = {}
 	NODE.outgoing_without_socket = {}
+	NODE.close_requests = {}
 	NODE.lifecycle_stream_peers = {}
 
 	registry_size := opts.actor_registry_size
@@ -568,6 +572,7 @@ send_to_node_mailbox :: #force_inline proc(
 			attempted_size,
 			&actor.pool,
 			NODE.pid,
+			typeid_of(T),
 			loc,
 		)
 		return false
@@ -816,17 +821,42 @@ wait_for_blocking_actor_finished :: proc(actor: ^Actor) {
 
 node_shutdown :: shutdown_node
 
-@(private)
-request_node_shutdown :: proc() {
-	sync.atomic_store(&NODE.shutting_down, true)
-	request_node_stop()
+Runtime_Memory :: struct {
+	actor_slab:         []byte,
+	coro_slab:          []byte,
+	registry_entries:   []byte,
+	registry_free_list: []byte,
+	registry_names:     []byte,
+}
+
+@(require_results)
+get_runtime_memory :: proc() -> Runtime_Memory {
+	return Runtime_Memory {
+		actor_slab = NODE.actor_slab.memory,
+		coro_slab = NODE.coro_slab.memory,
+		registry_entries = NODE.actor_registry.items_backing,
+		registry_free_list = NODE.actor_registry.unused_backing,
+		registry_names = NODE.actor_registry.name_buckets_backing,
+	}
 }
 
 @(private)
-request_node_stop :: proc() {
-	sync.atomic_store(&NODE.stop_requested, true)
-	sync.atomic_sema_post(&NODE.signal_wake)
+request_node_shutdown :: proc() {
+	sync.atomic_store(&NODE.shutting_down, true)
+	_ = post_stop_request()
 	wake_blocking_actor()
+}
+
+request_shutdown :: proc() -> bool {
+	return post_stop_request()
+}
+
+@(private)
+post_stop_request :: proc "contextless" () -> bool {
+	if sync.atomic_exchange(&NODE.stop_requested, true) do return false
+	sync.atomic_sema_post(&NODE.signal_wake)
+	sync.atomic_sema_post(&NODE.signal_relay_wake)
+	return true
 }
 
 @(private)
@@ -1178,6 +1208,7 @@ reset_node_state :: proc() {
 	}
 	NODE.connection_actors = {}
 	NODE.outgoing_without_socket = {}
+	NODE.close_requests = {}
 	NODE.lifecycle_stream_peers = {}
 	NODE.network_listener_thread = nil
 	sync.atomic_store(&NODE.network_listener_running, 0)

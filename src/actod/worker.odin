@@ -176,6 +176,16 @@ shutdown_worker_pool :: proc() {
 	NODE.worker_pool = {}
 }
 
+@(require_results)
+get_worker_threads :: proc(out: []uintptr) -> int {
+	for &worker, index in NODE.worker_pool.workers {
+		if index >= len(out) do break
+		out[index] = 0
+		if worker.thread != nil do out[index] = threads_act.thread_id_of(worker.thread)
+	}
+	return NODE.worker_pool.worker_count
+}
+
 wake_pooled_actor :: proc(handle: ^Pooled_Actor_Handle) {
 	if handle.home_worker != current_worker do sync.atomic_thread_fence(.Seq_Cst)
 	if sync.atomic_load_explicit(&handle.in_ready_queue, .Relaxed) do return

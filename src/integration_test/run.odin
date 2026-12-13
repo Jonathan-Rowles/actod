@@ -340,6 +340,102 @@ ALL_TESTS :: []Test_Entry {
 		worker_count = 2,
 	},
 	{
+		name = "test_sim_a_handshake_between_unregister_node_s_check_and_its_close_keeps_the_fresh_link",
+		test_proc = test_sim_a_handshake_between_unregister_node_s_check_and_its_close_keeps_the_fresh_link,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_a_handshake_while_unregister_node_closes_waits_for_the_close_and_keeps_its_link",
+		test_proc = test_sim_a_handshake_while_unregister_node_closes_waits_for_the_close_and_keeps_its_link,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_a_dial_spawned_across_a_whole_unregister_node_is_not_left_holding_the_node",
+		test_proc = test_sim_a_dial_spawned_across_a_whole_unregister_node_is_not_left_holding_the_node,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_a_dial_made_while_unregister_node_waits_for_its_claim_is_closed_too",
+		test_proc = test_sim_a_dial_made_while_unregister_node_waits_for_its_claim_is_closed_too,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_a_connection_stopped_before_it_reads_the_close_request_still_closes_the_node",
+		test_proc = test_sim_a_connection_stopped_before_it_reads_the_close_request_still_closes_the_node,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_an_accepted_close_closes_the_node_once_in_the_connection_that_read_it",
+		test_proc = test_sim_an_accepted_close_closes_the_node_once_in_the_connection_that_read_it,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_a_refused_close_tells_the_other_peers_once",
+		test_proc = test_sim_a_refused_close_tells_the_other_peers_once,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_a_connection_that_stops_after_unregister_node_timed_out_closes_the_node",
+		test_proc = test_sim_a_connection_that_stops_after_unregister_node_timed_out_closes_the_node,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_a_node_registered_again_after_unregister_node_timed_out_stays_registered_when_the_connection_stops",
+		test_proc = test_sim_a_node_registered_again_after_unregister_node_timed_out_stays_registered_when_the_connection_stops,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_a_node_registered_again_while_unregister_node_closes_it_stays_registered",
+		test_proc = test_sim_a_node_registered_again_while_unregister_node_closes_it_stays_registered,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_a_node_registered_again_while_its_stopping_connection_closes_it_stays_registered",
+		test_proc = test_sim_a_node_registered_again_while_its_stopping_connection_closes_it_stays_registered,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_a_node_registered_again_before_its_connection_reads_the_close_keeps_its_link",
+		test_proc = test_sim_a_node_registered_again_before_its_connection_reads_the_close_keeps_its_link,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_a_node_registered_again_while_its_connection_acts_on_the_close_stays_registered",
+		test_proc = test_sim_a_node_registered_again_while_its_connection_acts_on_the_close_stays_registered,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_a_dial_made_while_unregister_node_closes_does_not_take_the_slot",
+		test_proc = test_sim_a_dial_made_while_unregister_node_closes_does_not_take_the_slot,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_a_dial_that_finds_the_slot_closing_after_it_spawned_returns_no_connection",
+		test_proc = test_sim_a_dial_that_finds_the_slot_closing_after_it_spawned_returns_no_connection,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_a_second_unregister_node_during_the_close_leaves_the_close_to_the_first",
+		test_proc = test_sim_a_second_unregister_node_during_the_close_leaves_the_close_to_the_first,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
 		name = "test_sim_a_goodbye_clears_the_node_subscriptions_and_ring",
 		test_proc = test_sim_a_goodbye_clears_the_node_subscriptions_and_ring,
 		sim_mode = true,
@@ -433,6 +529,11 @@ ALL_TESTS :: []Test_Entry {
 		name = "test_reclaim_churn_under_termination",
 		test_proc = test_reclaim_churn_under_termination,
 		worker_count = 4,
+	},
+	{
+		name = "test_a_send_to_a_real_full_mailbox_names_the_message_type",
+		test_proc = test_a_send_to_a_real_full_mailbox_names_the_message_type,
+		expects_error_logs = true,
 	},
 	{
 		name = "test_system_mailbox_full_returns_error",
@@ -974,6 +1075,99 @@ ALL_TESTS :: []Test_Entry {
 	{
 		name = "test_shutdown_waits_for_stuck_actor",
 		test_proc = test_shutdown_waits_for_stuck_actor,
+	},
+	{
+		name = "test_a_registered_actor_whose_spawn_fails_is_retired_not_freed_while_a_reader_is_pinned",
+		test_proc = test_a_registered_actor_whose_spawn_fails_is_retired_not_freed_while_a_reader_is_pinned,
+		expects_error_logs = true,
+	},
+	{
+		name = "test_clear_terminated_stats_drops_the_terminated_actor_from_the_next_snapshot",
+		test_proc = test_clear_terminated_stats_drops_the_terminated_actor_from_the_next_snapshot,
+	},
+	{
+		name = "test_clear_terminated_stats_without_an_observer_fails_without_logging",
+		test_proc = test_clear_terminated_stats_without_an_observer_fails_without_logging,
+	},
+	{
+		name = "test_request_shutdown_stops_a_blocking_child_and_leaves_sends_working",
+		test_proc = test_request_shutdown_stops_a_blocking_child_and_leaves_sends_working,
+	},
+	{
+		name = "test_request_shutdown_wakes_a_parked_blocking_child",
+		test_proc = test_request_shutdown_wakes_a_parked_blocking_child,
+	},
+	{
+		name = "test_request_shutdown_releases_await_signal",
+		test_proc = test_request_shutdown_releases_await_signal,
+	},
+	{
+		name = "test_sim_node_incarnation_is_false_until_the_handshake_and_non_zero_after",
+		test_proc = test_sim_node_incarnation_is_false_until_the_handshake_and_non_zero_after,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_node_incarnation_survives_a_goodbye_that_hides_the_node",
+		test_proc = test_sim_node_incarnation_survives_a_goodbye_that_hides_the_node,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_node_incarnation_follows_the_peers_node_not_its_link",
+		test_proc = test_sim_node_incarnation_follows_the_peers_node_not_its_link,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_is_node_subscribed_follows_the_peer_that_subscribed_to_the_type",
+		test_proc = test_sim_is_node_subscribed_follows_the_peer_that_subscribed_to_the_type,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_sim_link_info_counts_the_rings_of_a_link",
+		test_proc = test_sim_link_info_counts_the_rings_of_a_link,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
+		name = "test_runtime_memory_gives_each_range_its_own_owner",
+		test_proc = test_runtime_memory_gives_each_range_its_own_owner,
+	},
+	{
+		name = "test_list_actors_reports_where_each_actor_runs_and_what_it_holds",
+		test_proc = test_list_actors_reports_where_each_actor_runs_and_what_it_holds,
+	},
+	{
+		name = "test_list_actors_gives_an_actor_without_a_slab_slot_its_own_arena",
+		test_proc = test_list_actors_gives_an_actor_without_a_slab_slot_its_own_arena,
+	},
+	{
+		name = "test_list_actors_reads_a_pooled_actor_before_it_is_placed_as_having_no_worker",
+		test_proc = test_list_actors_reads_a_pooled_actor_before_it_is_placed_as_having_no_worker,
+	},
+	{
+		name = "test_list_actors_reads_the_blocking_child_as_having_no_worker_and_no_thread",
+		test_proc = test_list_actors_reads_the_blocking_child_as_having_no_worker_and_no_thread,
+	},
+	{
+		name = "test_list_actors_reads_a_dedicated_actor_before_its_thread_runs",
+		test_proc = test_list_actors_reads_a_dedicated_actor_before_its_thread_runs,
+	},
+	{
+		name = "test_list_actors_holds_an_actor_that_stops_while_it_is_copied",
+		test_proc = test_list_actors_holds_an_actor_that_stops_while_it_is_copied,
+	},
+	{
+		name = "test_get_worker_threads_gives_each_worker_the_thread_its_handlers_run_on",
+		test_proc = test_get_worker_threads_gives_each_worker_the_thread_its_handlers_run_on,
+	},
+	{
+		name = "test_sim_get_worker_threads_writes_zero_for_a_worker_with_no_thread",
+		test_proc = test_sim_get_worker_threads_writes_zero_for_a_worker_with_no_thread,
+		sim_mode = true,
+		worker_count = 2,
 	},
 	{
 		name = "test_reclaim_pin_survives_node_restart",

@@ -73,3 +73,11 @@ make_unstarted_thread_with_stack_size :: proc(
 
 	return t
 }
+
+thread_id_of :: proc(t: ^thread.Thread) -> uintptr {
+	return uintptr(t.unix_thread)
+}
+
+current_thread_id :: proc() -> uintptr {
+	return uintptr(posix.pthread_self())
+}

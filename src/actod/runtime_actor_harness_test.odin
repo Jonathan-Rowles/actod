@@ -20,6 +20,7 @@ Runtime_Ending :: enum {
 Runtime_Snapshot :: struct {
 	state:                      Actor_State,
 	stopped_head_empty:         bool,
+	spawned_head_empty:         bool,
 	pending_stop_signals_empty: bool,
 	reason:                     Termination_Reason,
 	children:                   []PID,
@@ -61,6 +62,7 @@ Runtime_Actor :: struct {
 	ending:           Runtime_Ending,
 	snapshot:         Runtime_Snapshot,
 	snapshot_taken:   bool,
+	cleaned:          bool,
 	test_allocator:   runtime.Allocator,
 }
 
@@ -98,6 +100,9 @@ runtime_actor_take_snapshot :: proc(h: ^Runtime_Actor) {
 		state                      = sync.atomic_load(&h.actor.state),
 		stopped_head_empty         = sync.atomic_load(
 			&h.actor.stopped_head,
+		) == nil,
+		spawned_head_empty         = sync.atomic_load(
+			&h.actor.spawned_head,
 		) == nil,
 		pending_stop_signals_empty = h.actor.pending_stop_signals == nil,
 		reason                     = h.actor.termination_reason,
@@ -249,18 +254,23 @@ runtime_actor_run :: proc(h: ^Runtime_Actor) {
 	}
 }
 
+runtime_actor_cleanup :: proc(t: ^testing.T, h: ^Runtime_Actor) {
+	_, registered := get(&NODE.actor_registry, h.pid)
+	testing.expect(
+		t,
+		registered,
+		"the harness actor left the registry before its cleanup",
+	)
+	cleanup_terminated_actor(h.pid, rawptr(h.actor))
+	h.cleaned = true
+	_, still := get(&NODE.actor_registry, h.pid)
+	testing.expect(t, !still, "cleanup left the harness actor registered")
+}
+
 runtime_actor_close :: proc(t: ^testing.T, h: ^Runtime_Actor) {
 	if h.actor != nil {
-		_, registered := get(&NODE.actor_registry, h.pid)
-		testing.expect(
-			t,
-			registered,
-			"the harness actor left the registry before its cleanup",
-		)
+		if !h.cleaned do runtime_actor_cleanup(t, h)
 		actor_ptr := rawptr(h.actor)
-		cleanup_terminated_actor(h.pid, actor_ptr)
-		_, still := get(&NODE.actor_registry, h.pid)
-		testing.expect(t, !still, "cleanup left the harness actor registered")
 
 		started := time.tick_now()
 		for runtime_actor_pending_free(actor_ptr) {

@@ -259,52 +259,89 @@ expect_only_shutdown_of :: proc(
 }
 
 @(private = "file")
-g_terminated_child_pid: PID
+Stopped_Children :: struct {
+	parent:      ^Actor,
+	second:      PID,
+	terminated:  [2]PID,
+	known_count: int,
+}
 
 @(private = "file")
-record_terminated_child :: proc(
-	data: rawptr,
+ignore_stopped_children_message :: proc(
+	data: ^Stopped_Children,
+	from: PID,
+	content: any,
+) {
+}
+
+@(private = "file")
+record_stopped_child :: proc(
+	data: ^Stopped_Children,
 	child_pid: PID,
 	child_name: string,
 	reason: Termination_Reason,
 	will_restart: bool,
 ) {
-	g_terminated_child_pid = child_pid
+	if data.known_count < len(data.terminated) {
+		data.terminated[data.known_count] = child_pid
+	}
+	data.known_count += 1
+	if child_pid != data.second do signal_spawn_to_parent(data.parent, data.second)
+}
+
+@(private = "file")
+stopped_child :: proc(pid: PID) -> ^Actor {
+	child := new(Actor)
+	child.stop_signal.pid = pid
+	child.stop_signal.reason = .ABNORMAL
+	child.opts.restart_policy = .TEMPORARY
+	return child
 }
 
 @(test)
 spawn_signal_taken_with_its_child_stop_signal_registers_the_child_first_test :: proc(
 	t: ^testing.T,
 ) {
-	sync.lock(&global_registry_swap_mutex)
-	defer sync.unlock(&global_registry_swap_mutex)
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
+		t,
+		&h,
+		"stop signal parent",
+		Stopped_Children{},
+		Actor_Behaviour(Stopped_Children) {
+			handle_message = ignore_stopped_children_message,
+			on_child_terminated = record_stopped_child,
+		},
+	)
+	if !opened do return
+	data := runtime_actor_data(&h, Stopped_Children)
+	data.parent = h.actor
 
-	f := make_spawn_signal_fixture()
-	defer destroy_spawn_signal_fixture(&f)
-	f.actor.pid = pack_pid(Handle{idx = 1, gen = 1})
-	f.actor.behaviour.on_child_terminated = record_terminated_child
-	g_terminated_child_pid = 0
+	first_pid := unregistered_local_pid(1)
+	data.second = unregistered_local_pid(2)
+	first := stopped_child(first_pid)
+	defer free(first)
+	second := stopped_child(data.second)
+	defer free(second)
 
-	child_pid := pack_pid(Handle{idx = 2, gen = 1})
-	child := new(Actor)
-	defer free(child)
-	child.stop_signal.pid = child_pid
-	child.stop_signal.reason = .ABNORMAL
-	child.opts.restart_policy = .TEMPORARY
+	signal_spawn_to_parent(h.actor, first_pid)
+	push_stop_signal(h.actor, first)
+	push_stop_signal(h.actor, second)
+	runtime_actor_run(&h)
 
-	signal_spawn_to_parent(f.actor, child_pid)
-	push_stop_signal(f.actor, child)
-	process_stop_signals(f.actor)
-
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
+	testing.expect_value(t, data.known_count, 2)
+	testing.expect_value(t, data.terminated[0], first_pid)
 	testing.expect(
 		t,
-		g_terminated_child_pid == child_pid,
+		data.terminated[1] == data.second,
 		"a child whose spawn signal was pending when its stop signal was taken must be known when its death is handled",
 	)
-	testing.expect_value(t, len(f.actor.children), 0)
+	testing.expect_value(t, len(h.snapshot.children), 0)
 	testing.expect(
 		t,
-		sync.atomic_load(&f.actor.spawned_head) == nil,
+		h.snapshot.spawned_head_empty,
 		"the stop drain must take the spawn signal",
 	)
 }
@@ -313,63 +350,50 @@ spawn_signal_taken_with_its_child_stop_signal_registers_the_child_first_test :: 
 spawn_signal_pushed_after_the_reaper_closed_the_chain_is_released_by_its_pusher_test :: proc(
 	t: ^testing.T,
 ) {
-	swapped := swap_in_test_registry()
-	defer restore_registry(&swapped)
-
-	capture := install_terminate_capture()
-	defer uninstall_terminate_capture(capture)
-
-	handle := new(Pooled_Actor_Handle)
-	defer free(handle)
-	sync.atomic_store(&handle.terminated, true)
-	parent := new(Actor, actor_system_allocator)
-	parent.state = .THREAD_STOPPED
-	parent.pool_handle = handle
-	parent_pid, added := add(
-		&NODE.actor_registry,
-		rawptr(parent),
-		"reaped_parent",
-	)
-	if !testing.expect(t, added, "the parent should register") {
-		free(parent, actor_system_allocator)
-		return
-	}
-
-	if sync.atomic_load(&NODE.reclaim.epoch) == 0 do sync.atomic_store(&NODE.reclaim.epoch, 1)
-	reclaim_pin()
-	pinned_parent := cast(^Actor)get(&NODE.actor_registry, parent_pid)
-
-	cleanup_terminated_actor(parent_pid, rawptr(parent))
-	_, still_registered := get(&NODE.actor_registry, parent_pid)
-	testing.expect(
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
 		t,
-		!still_registered,
-		"cleanup must remove the parent from the registry",
+		&h,
+		"reaped parent",
+		Stopped_Children{},
+		Actor_Behaviour(Stopped_Children) {
+			handle_message = ignore_stopped_children_message,
+		},
 	)
+	if !opened do return
+	runtime_actor_run(&h)
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
+
+	reclaim_pin()
+	defer reclaim_unpin()
+	runtime_actor_cleanup(t, &h)
 	testing.expect_value(
 		t,
-		sync.atomic_load(&pinned_parent.state),
+		sync.atomic_load(&h.actor.state),
 		Actor_State.TERMINATED,
 	)
 
+	terminated_before := len(h.terminates)
 	child_pid := unregistered_local_pid(1)
-	signal_spawn_to_parent(pinned_parent, child_pid)
+	ti.test_intercept = &h.intercept
+	signal_spawn_to_parent(h.actor, child_pid)
+	ti.test_intercept = nil
 
 	testing.expect(
 		t,
-		sync.atomic_load(&pinned_parent.spawned_head) == nil,
+		sync.atomic_load(&h.actor.spawned_head) == nil,
 		"a pusher that pushes after cleanup released the chain must find it closed and take its signal back",
 	)
-	expect_only_shutdown_of(
-		t,
-		capture,
-		child_pid,
-		"the pusher must shut down the child its dead parent will never drain",
-	)
-
-	pinned_parent.pool_handle = nil
-	reclaim_unpin()
-	reclaim_scan()
+	if testing.expect_value(t, len(h.terminates), terminated_before + 1) {
+		last := h.terminates[terminated_before]
+		testing.expect(
+			t,
+			PID(last.pid) == child_pid,
+			"the pusher must shut down the child its dead parent will never drain",
+		)
+		testing.expect_value(t, last.reason, ti.Termination_Reason.SHUTDOWN)
+	}
 }
 
 @(private = "file")

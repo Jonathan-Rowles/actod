@@ -1022,16 +1022,16 @@ remote_child_group_restart_handles_the_local_signals_it_put_aside_test :: proc(
 adoption_into_a_parent_that_stopped_first_keeps_the_old_parent_test :: proc(
 	t: ^testing.T,
 ) {
-	sync.lock(&global_registry_swap_mutex)
-	defer sync.unlock(&global_registry_swap_mutex)
-	saved_registry := NODE.actor_registry
-	test_registry := make_test_registry()
-	clear(test_registry)
-	NODE.actor_registry = test_registry^
-	defer {
-		NODE.actor_registry = saved_registry
-		free(test_registry)
-	}
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
+		t,
+		&h,
+		"orphan",
+		Supervisor_Data{},
+		Actor_Behaviour(Supervisor_Data){handle_message = ignore_message},
+	)
+	if !opened do return
 
 	adopter := new(Actor)
 	defer free(adopter)
@@ -1045,48 +1045,10 @@ adoption_into_a_parent_that_stopped_first_keeps_the_old_parent_test :: proc(
 	)
 	if !testing.expect(t, adopter_added, "the adopter should register") do return
 
-	orphan := new(Actor)
-	defer free(orphan)
-	orphan.name = "orphan"
-	orphan.published_name = &orphan.name
-	orphan.state = .RUNNING
-	orphan_pid, orphan_added := add(
-		&NODE.actor_registry,
-		rawptr(orphan),
-		orphan.name,
-	)
-	if !testing.expect(t, orphan_added, "the orphan should register") do return
-	orphan.pid = orphan_pid
-
-	system_entries := make([]Entry(Message), 2)
-	defer delete(system_entries)
-	mpsc_init_external(
-		&orphan.system_mailbox,
-		system_entries,
-		entries_zeroed = true,
-	)
-	orphan.allocator = context.allocator
-	pool_init(&orphan.pool, context.allocator)
-	defer cleanup_pool(&orphan.pool)
-	ctx := message_processing_context_init(orphan, context.allocator)
-	defer {
-		free(raw_data(ctx.message_batch))
-		free(raw_data(ctx.free_buffer.entries))
-	}
-
-	adoption := Set_Parent {
-		new_parent = adopter_pid,
-	}
-	testing.expect_value(t, send(orphan_pid, adoption, orphan), Send_Error.OK)
+	runtime_actor_queue(&h, Set_Parent{new_parent = adopter_pid})
 	remove(&NODE.actor_registry, adopter_pid)
+	runtime_actor_run(&h)
 
-	{
-		context.logger = log.nil_logger()
-		testing.expect(
-			t,
-			process_system_mailbox(orphan, &ctx),
-			"the orphan must keep running",
-		)
-	}
-	testing.expect_value(t, orphan.parent, PID(0))
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
+	testing.expect_value(t, h.actor.parent, PID(0))
 }

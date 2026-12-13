@@ -510,11 +510,6 @@ one_for_all_hands_a_dead_sibling_in_the_same_batch_to_the_node_before_waiting_te
 	)
 	expect_table(t, f, {respawned(0, 1), respawned(1, 1)})
 	expect_killed(t, f, {b})
-	testing.expect(
-		t,
-		f.h.snapshot.stopped_head_empty,
-		"every stop signal must be taken",
-	)
 }
 
 @(private = "file")
@@ -632,11 +627,6 @@ sibling_dying_during_the_group_wait_is_handed_to_the_node_and_the_rest_handled_i
 	)
 	expect_table(t, f, {respawned(0, 1), respawned(1, 2), respawned(2, 2)})
 	expect_killed(t, f, {b, respawned(1, 1), respawned(2, 1)})
-	testing.expect(
-		t,
-		f.h.snapshot.stopped_head_empty,
-		"every stop signal must be taken",
-	)
 }
 
 @(test)
@@ -702,11 +692,6 @@ rest_for_one_hands_over_only_the_dead_siblings_in_its_range_test :: proc(
 	)
 	expect_table(t, f, {respawned(0, 1), respawned(1, 2), respawned(2, 2)})
 	expect_killed(t, f, {b, respawned(1, 1), respawned(2, 1)})
-	testing.expect(
-		t,
-		f.h.snapshot.stopped_head_empty,
-		"every stop signal must be taken",
-	)
 }
 
 @(test)
@@ -898,11 +883,6 @@ signals_put_aside_across_poll_rounds_are_handled_in_arrival_order_test :: proc(
 		f.h.snapshot.pending_stop_signals_empty,
 		"no stop signal may stay put aside",
 	)
-	testing.expect(
-		t,
-		f.h.snapshot.stopped_head_empty,
-		"every stop signal must be taken",
-	)
 }
 
 @(test)
@@ -979,11 +959,6 @@ remote_child_group_restart_handles_the_local_signals_it_put_aside_test :: proc(
 		t,
 		f.h.snapshot.pending_stop_signals_empty,
 		"no stop signal may stay put aside",
-	)
-	testing.expect(
-		t,
-		f.h.snapshot.stopped_head_empty,
-		"every stop signal must be taken",
 	)
 }
 

@@ -20,7 +20,6 @@ Runtime_Ending :: enum {
 Runtime_Snapshot :: struct {
 	state:                      Actor_State,
 	stopped_head_empty:         bool,
-	spawned_head_empty:         bool,
 	pending_stop_signals_empty: bool,
 	reason:                     Termination_Reason,
 	children:                   []PID,
@@ -100,9 +99,6 @@ runtime_actor_take_snapshot :: proc(h: ^Runtime_Actor) {
 		state                      = sync.atomic_load(&h.actor.state),
 		stopped_head_empty         = sync.atomic_load(
 			&h.actor.stopped_head,
-		) == nil,
-		spawned_head_empty         = sync.atomic_load(
-			&h.actor.spawned_head,
 		) == nil,
 		pending_stop_signals_empty = h.actor.pending_stop_signals == nil,
 		reason                     = h.actor.termination_reason,

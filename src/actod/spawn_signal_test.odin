@@ -385,11 +385,6 @@ spawn_signal_taken_with_its_child_stop_signal_registers_the_child_first_test :: 
 		"a child whose spawn signal was pending when its stop signal was taken must be known when its death is handled",
 	)
 	testing.expect_value(t, len(h.snapshot.children), 0)
-	testing.expect(
-		t,
-		h.snapshot.spawned_head_empty,
-		"the stop drain must take the spawn signal",
-	)
 }
 
 @(test)

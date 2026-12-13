@@ -59,6 +59,7 @@ Runtime_Actor :: struct {
 	ending:           Runtime_Ending,
 	snapshot:         Runtime_Snapshot,
 	snapshot_taken:   bool,
+	test_allocator:   runtime.Allocator,
 }
 
 @(thread_local, private = "file")
@@ -102,7 +103,7 @@ runtime_actor_take_snapshot :: proc(h: ^Runtime_Actor) {
 		broadcasts    = len(h.broadcasts),
 		publishes     = len(h.publishes),
 	}
-	h.snapshot.children = make([]PID, len(h.actor.children))
+	h.snapshot.children = make([]PID, len(h.actor.children), h.test_allocator)
 	for child, i in h.actor.children do h.snapshot.children[i] = child.pid
 }
 
@@ -227,6 +228,7 @@ runtime_actor_queue :: proc(
 
 runtime_actor_run :: proc(h: ^Runtime_Actor) {
 	g_runtime_actor = h
+	h.test_allocator = context.allocator
 	h.previous_logger = context.logger
 	ti.test_intercept = &h.intercept
 	ti.det = &h.clock

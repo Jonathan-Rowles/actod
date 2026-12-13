@@ -45,24 +45,26 @@ reap_on_stop_allocator_proc :: proc(
 }
 
 @(private = "file")
-g_pruned_sibling_pid: PID
-
-@(private = "file")
-g_pruned_sibling_name_len: int
-
-@(private = "file")
-g_pruned_sibling_name_buf: [STOP_SIGNAL_NAME_CAP]u8
+Supervisor_Data :: struct {
+	pruned_pid:      PID,
+	pruned_name_len: int,
+	pruned_name_buf: [STOP_SIGNAL_NAME_CAP]u8,
+}
 
 @(private = "file")
 record_pruned_sibling :: proc(
-	data: rawptr,
+	data: ^Supervisor_Data,
 	child_pid: PID,
 	child_name: string,
 	reason: Termination_Reason,
 	will_restart: bool,
 ) {
-	g_pruned_sibling_pid = child_pid
-	g_pruned_sibling_name_len = copy(g_pruned_sibling_name_buf[:], child_name)
+	data.pruned_pid = child_pid
+	data.pruned_name_len = copy(data.pruned_name_buf[:], child_name)
+}
+
+@(private = "file")
+ignore_message :: proc(data: ^Supervisor_Data, from: PID, content: any) {
 }
 
 @(private = "file")
@@ -75,21 +77,32 @@ count_sibling_spawn :: proc(name: string, parent_pid: PID) -> (PID, bool) {
 }
 
 @(private = "file")
+refuse_dying_respawn :: proc(name: string, parent_pid: PID) -> (PID, bool) {
+	return 0, false
+}
+
+@(private = "file")
 removed_sibling_reaped_as_it_is_stopped :: proc(
 	t: ^testing.T,
 	sibling_policy: Restart_Policy,
 	sibling_spawn: SPAWN,
 ) {
-	sync.lock(&global_registry_swap_mutex)
-	defer sync.unlock(&global_registry_swap_mutex)
-	saved_registry := NODE.actor_registry
-	test_registry := make_test_registry()
-	clear(test_registry)
-	NODE.actor_registry = test_registry^
-	defer {
-		NODE.actor_registry = saved_registry
-		free(test_registry)
-	}
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
+		t,
+		&h,
+		"sibling supervisor",
+		Supervisor_Data{},
+		Actor_Behaviour(Supervisor_Data) {
+			handle_message = ignore_message,
+			on_child_terminated = record_pruned_sibling,
+		},
+	)
+	if !opened do return
+	h.actor.opts.supervision_strategy = .ONE_FOR_ALL
+	h.actor.opts.max_restarts = 3
+	h.actor.opts.restart_window = time.Hour
 
 	sibling := new(Actor)
 	defer free(sibling)
@@ -102,62 +115,65 @@ removed_sibling_reaped_as_it_is_stopped :: proc(
 		sibling.name,
 	)
 	if !testing.expect(t, added, "the sibling should register") do return
+	sibling.pid = sibling_pid
 
-	supervisor := new(Actor)
-	defer free(supervisor)
-	supervisor.pid = pack_pid(Handle{idx = 40, gen = 1})
-	supervisor.state = .RUNNING
-	supervisor.behaviour.on_child_terminated = record_pruned_sibling
-	supervisor.children = make([dynamic]Supervised_Child)
-	defer delete(supervisor.children)
 	dying_pid := pack_pid(Handle{idx = 41, gen = 1})
 	append(
-		&supervisor.children,
-		Supervised_Child{pid = dying_pid},
+		&h.actor.children,
+		Supervised_Child {
+			pid = dying_pid,
+			restart = {spawn_func = refuse_dying_respawn},
+		},
 		Supervised_Child {
 			pid = sibling_pid,
 			restart = {spawn_func = sibling_spawn},
 		},
 	)
-	g_pruned_sibling_pid = 0
-	g_pruned_sibling_name_len = 0
 	g_sibling_spawn_calls = 0
 
 	reaper := Reap_On_Stop {
 		backing     = context.allocator,
 		sibling_pid = sibling_pid,
 	}
-	captured := make(
+	h.terminates = make(
 		[dynamic]ti.Captured_Terminate,
 		runtime.Allocator {
 			procedure = reap_on_stop_allocator_proc,
 			data = &reaper,
 		},
 	)
-	defer delete(captured)
-	intercept := ti.Test_Intercept {
-		terminate_capture = &captured,
-	}
-	ti.test_intercept = &intercept
-	defer ti.test_intercept = nil
 
-	if sync.atomic_load(&NODE.reclaim.epoch) == 0 do sync.atomic_store(&NODE.reclaim.epoch, 1)
-	stop_and_restart_children_from(supervisor, 0, dying_pid)
+	runtime_actor_queue(
+		&h,
+		Actor_Stopped {
+			child_pid = dying_pid,
+			reason = .ABNORMAL,
+			restart_policy = .PERMANENT,
+			child_name = "dying-child",
+			child_index = -1,
+		},
+		from = dying_pid,
+	)
+	runtime_actor_run(&h)
 
+	data := runtime_actor_data(&h, Supervisor_Data)
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
 	testing.expect(
 		t,
 		reaper.reaped,
 		"stopping the sibling must reap it from the registry",
 	)
-	if testing.expect_value(t, len(captured), 1) do testing.expect_value(t, PID(captured[0].pid), sibling_pid)
-	testing.expect_value(t, g_pruned_sibling_pid, sibling_pid)
+	if testing.expect_value(t, h.snapshot.terminates, 1) {
+		testing.expect_value(t, PID(h.terminates[0].pid), sibling_pid)
+	}
+	testing.expect_value(t, data.pruned_pid, sibling_pid)
 	testing.expect_value(
 		t,
-		string(g_pruned_sibling_name_buf[:g_pruned_sibling_name_len]),
+		string(data.pruned_name_buf[:data.pruned_name_len]),
 		"direct-sibling",
 	)
 	testing.expect_value(t, g_sibling_spawn_calls, 0)
-	if testing.expect_value(t, len(supervisor.children), 1) do testing.expect_value(t, supervisor.children[0].pid, dying_pid)
+	if testing.expect_value(t, len(h.snapshot.children), 1) do testing.expect_value(t, h.snapshot.children[0], dying_pid)
 }
 
 @(test)

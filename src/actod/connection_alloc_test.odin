@@ -1,51 +1,10 @@
 package actod
 
-import "../../test_harness/ti"
-import "core:log"
 import "core:net"
-import "core:strings"
 import "core:sync"
 import "core:testing"
 import "core:thread"
 import "core:time"
-
-@(private = "file")
-Owned_Lines :: struct {
-	owned:    string,
-	seen:     int,
-	previous: log.Logger,
-}
-
-@(private = "file")
-owned_lines_proc :: proc(
-	data: rawptr,
-	level: log.Level,
-	text: string,
-	options: log.Options,
-	location := #caller_location,
-) {
-	lines := cast(^Owned_Lines)data
-	if strings.contains(text, lines.owned) {
-		lines.seen += 1
-		return
-	}
-	lines.previous.procedure(
-		lines.previous.data,
-		level,
-		text,
-		options,
-		location,
-	)
-}
-
-@(private = "file")
-own_lines :: proc(lines: ^Owned_Lines) -> log.Logger {
-	return log.Logger {
-		procedure = owned_lines_proc,
-		data = lines,
-		lowest_level = .Debug,
-	}
-}
 
 @(private = "file")
 listen_on_loopback :: proc(
@@ -121,7 +80,7 @@ a_dial_whose_handshake_frame_cannot_be_allocated_is_refused_and_retried :: proc(
 }
 
 @(private = "file")
-AUTH_PEER_NAME :: "auth peer"
+HELLO_PEER_NAME :: "hello peer"
 
 @(private = "file")
 answer_one_hello :: proc(listener_ptr: rawptr) {
@@ -143,12 +102,18 @@ answer_one_hello :: proc(listener_ptr: rawptr) {
 	ctrl_put_u32(&w, WIRE_PROTOCOL_VERSION)
 	ctrl_put_u8(&w, 0)
 	ctrl_put_u16(&w, 0)
-	ctrl_put_str(&w, AUTH_PEER_NAME)
+	ctrl_put_str(&w, HELLO_PEER_NAME)
 	ctrl_put_u64(&w, 1)
 	ctrl_put_u64(&w, 1)
 	ctrl_put_u64(&w, 1)
 	ctrl_put_u64(&w, 0)
 	handshake_send_ctrl(peer, body[:w.pos])
+
+	hold: [64]byte
+	for {
+		n, recv_err := net.recv_tcp(peer, hold[:])
+		if n == 0 || recv_err != nil do return
+	}
 }
 
 @(test)
@@ -173,7 +138,7 @@ a_dial_whose_auth_proof_cannot_be_allocated_is_refused_and_retried :: proc(
 			auth_password = "auth password",
 		},
 		Connection_Actor_Behaviour,
-		"Cannot send the auth proof to node " + AUTH_PEER_NAME,
+		"Cannot send the auth proof to node " + HELLO_PEER_NAME,
 	)
 	if !opened {
 		net.close(listener)
@@ -254,37 +219,69 @@ a_pool_scale_up_whose_hello_cannot_be_allocated_adds_no_ring :: proc(
 @(private = "file")
 DIRECTORY_ENTRY_SLOT :: MAX_NODES - 1
 
+@(private = "file")
+DIRECTORY_PEER_ID :: Node_ID(13)
+
 @(test)
 a_node_directory_that_cannot_be_allocated_is_not_sent :: proc(t: ^testing.T) {
 	sync.rw_mutex_lock(&NODE.node_registry_lock)
-	saved := NODE.node_registry[DIRECTORY_ENTRY_SLOT]
+	saved_entry := NODE.node_registry[DIRECTORY_ENTRY_SLOT]
+	saved_peer := NODE.node_registry[DIRECTORY_PEER_ID]
 	NODE.node_registry[DIRECTORY_ENTRY_SLOT] = Node_Info {
 		node_name = "directory entry",
 		address = net.Endpoint{address = net.IP4_Loopback, port = 1},
 	}
+	NODE.node_registry[DIRECTORY_PEER_ID] = Node_Info {
+		node_name = HELLO_PEER_NAME,
+	}
 	sync.rw_mutex_unlock(&NODE.node_registry_lock)
 	defer {
 		sync.rw_mutex_lock(&NODE.node_registry_lock)
-		NODE.node_registry[DIRECTORY_ENTRY_SLOT] = saved
+		NODE.node_registry[DIRECTORY_ENTRY_SLOT] = saved_entry
+		NODE.node_registry[DIRECTORY_PEER_ID] = saved_peer
 		sync.rw_mutex_unlock(&NODE.node_registry_lock)
 	}
 
-	intercept := ti.Test_Intercept {
-		fail_make = "node directory",
-	}
-	lines := Owned_Lines {
-		owned    = "Cannot send the node directory to node directory peer",
-		previous = context.logger,
-	}
-	context.logger = own_lines(&lines)
+	listener, endpoint, listening := listen_on_loopback(t)
+	if !listening do return
+	defer net.close(listener)
 
-	data := Connection_Actor_Data {
-		node_id   = 13,
-		node_name = "directory peer",
-	}
-	ti.test_intercept = &intercept
-	send_node_directory(&data)
-	ti.test_intercept = nil
+	peer := thread.create_and_start_with_data(&listener, answer_one_hello)
+	defer thread.destroy(peer)
 
-	testing.expect_value(t, lines.seen, 1)
+	defer runtime_actor_close_node_ring(DIRECTORY_PEER_ID)
+
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
+		t,
+		&h,
+		"directory connection",
+		Connection_Actor_Data {
+			reconnect_retry_delay = 2 * time.Second,
+			ring_config = scale_up_ring_config,
+		},
+		Connection_Actor_Behaviour,
+		"Cannot send the node directory to node " + HELLO_PEER_NAME,
+	)
+	if !opened {
+		net.close(listener)
+		thread.join(peer)
+		return
+	}
+	h.intercept.fail_make = "node directory"
+	sync.atomic_store_explicit(
+		cast(^u64)&NODE.connection_actors[DIRECTORY_PEER_ID],
+		u64(h.pid),
+		.Release,
+	)
+	runtime_actor_queue(
+		&h,
+		Connect_Request{node_id = DIRECTORY_PEER_ID, address = endpoint},
+	)
+	runtime_actor_run(&h)
+	thread.join(peer)
+
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
+	testing.expect_value(t, h.owned_seen, 1)
 }

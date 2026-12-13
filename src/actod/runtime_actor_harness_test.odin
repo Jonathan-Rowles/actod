@@ -179,6 +179,9 @@ runtime_actor_open :: proc(
 	h.pid = pid
 	h.data = actor.data
 
+	h.missed_names = make([dynamic]string)
+	h.kept_names = make([dynamic]string)
+
 	h.intercept = ti.Test_Intercept {
 		self_pid                = u64(pid),
 		self_name               = name,

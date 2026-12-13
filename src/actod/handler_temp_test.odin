@@ -1,14 +1,11 @@
 package actod
 
-import "../../test_harness/ti"
 import "../pkgs/coro"
 import "base:runtime"
-import "core:sync"
 import "core:testing"
 
 HANDLER_TEMP_TEST_BYTES :: 1024
 HANDLER_TEMP_TEST_MESSAGES :: 8
-HANDLER_TEMP_TEST_CHILD :: PID(0x7001)
 HANDLER_TEMP_TEST_PARENT :: PID(0x7002)
 
 @(private = "file", thread_local)
@@ -71,17 +68,6 @@ eat_temp_on_idle :: proc(data: rawptr) {
 }
 
 @(private = "file")
-eat_temp_on_a_child_ending :: proc(
-	data: rawptr,
-	child_pid: PID,
-	child_name: string,
-	reason: Termination_Reason,
-	will_restart: bool,
-) {
-	note_entry_and_eat_temp()
-}
-
-@(private = "file")
 hold_temp_across_a_yield :: proc(data: rawptr, from: PID, content: any) {
 	g_held = make([]byte, HANDLER_TEMP_TEST_BYTES, context.temp_allocator)
 	for &b in g_held do b = 0x11
@@ -135,7 +121,7 @@ destroy_loop_fixture :: proc(f: ^Loop_Fixture) {
 	free(f)
 }
 
-@(private = "file")
+@(private)
 inline_message :: proc(content: $T) -> Message {
 	msg := Message {
 		inline_type = typeid_of(T),
@@ -145,11 +131,39 @@ inline_message :: proc(content: $T) -> Message {
 	return msg
 }
 
+@(private)
+push_to_local_ring :: proc(actor: ^Actor, msg: Message) {
+	ensure_local_buf(actor)
+	actor.local_buf[actor.local_write & (LOCAL_MAILBOX_SIZE - 1)] = msg
+	actor.local_write += 1
+}
+
 @(private = "file")
-push_local :: proc(f: ^Loop_Fixture, msg: Message) {
-	ensure_local_buf(f.actor)
-	f.actor.local_buf[f.actor.local_write & (LOCAL_MAILBOX_SIZE - 1)] = msg
-	f.actor.local_write += 1
+Temp_Eater :: struct {}
+
+@(private = "file")
+eat_temp_on_a_harness_message :: proc(
+	data: ^Temp_Eater,
+	from: PID,
+	content: any,
+) {
+	note_entry_and_eat_temp()
+}
+
+@(private = "file")
+eat_temp_on_a_harness_child_ending :: proc(
+	data: ^Temp_Eater,
+	child_pid: PID,
+	child_name: string,
+	reason: Termination_Reason,
+	will_restart: bool,
+) {
+	note_entry_and_eat_temp()
+}
+
+@(private = "file")
+eat_temp_in_a_callback :: proc(data: ^Temp_Eater) {
+	note_entry_and_eat_temp()
 }
 
 @(private = "file")
@@ -177,17 +191,24 @@ expect_every_entry_at :: proc(
 test_messages_from_the_local_ring_leave_the_temp_arena_where_they_found_it :: proc(
 	t: ^testing.T,
 ) {
-	f := make_loop_fixture(eat_temp_on_a_message)
-	defer destroy_loop_fixture(f)
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
+		t,
+		&h,
+		"temp eater",
+		Temp_Eater{},
+		Actor_Behaviour(Temp_Eater) {
+			handle_message = eat_temp_on_a_harness_message,
+		},
+	)
+	if !opened do return
+	for n in 0 ..< HANDLER_TEMP_TEST_MESSAGES do push_to_local_ring(h.actor, inline_message(Note{n = n}))
 	before := give_the_temp_arena_a_block()
 
-	for n in 0 ..< HANDLER_TEMP_TEST_MESSAGES do push_local(f, inline_message(Note{n = n}))
-	testing.expect(
-		t,
-		process_user_mailboxes(f.actor, &f.msg_ctx),
-		"the actor must keep running",
-	)
+	runtime_actor_run(&h)
 
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
 	expect_every_entry_at(t, before, HANDLER_TEMP_TEST_MESSAGES)
 	testing.expect_value(t, temp_used(), before)
 }
@@ -196,33 +217,37 @@ test_messages_from_the_local_ring_leave_the_temp_arena_where_they_found_it :: pr
 test_messages_from_the_mailbox_leave_the_temp_arena_where_they_found_it :: proc(
 	t: ^testing.T,
 ) {
-	f := make_loop_fixture(eat_temp_on_a_message)
-	defer destroy_loop_fixture(f)
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
+		t,
+		&h,
+		"temp eater",
+		Temp_Eater{},
+		Actor_Behaviour(Temp_Eater) {
+			handle_message = eat_temp_on_a_harness_message,
+		},
+	)
+	if !opened do return
+	for n in 0 ..< HANDLER_TEMP_TEST_MESSAGES / 2 {
+		testing.expect_value(
+			t,
+			runtime_actor_queue(&h, Note{n = n}),
+			Send_Error.OK,
+		)
+	}
+	for n in 0 ..< HANDLER_TEMP_TEST_MESSAGES / 2 {
+		testing.expect_value(
+			t,
+			runtime_actor_queue(&h, Timer_Tick{id = u32(n)}),
+			Send_Error.OK,
+		)
+	}
 	before := give_the_temp_arena_a_block()
 
-	for n in 0 ..< HANDLER_TEMP_TEST_MESSAGES / 2 {
-		testing.expect(
-			t,
-			mpsc_push(&f.actor.mailbox, inline_message(Note{n = n})),
-			"the note must fit the mailbox",
-		)
-	}
-	for n in 0 ..< HANDLER_TEMP_TEST_MESSAGES / 2 {
-		testing.expect(
-			t,
-			mpsc_push(
-				&f.actor.mailbox,
-				inline_message(Timer_Tick{id = u32(n)}),
-			),
-			"the tick must fit the mailbox",
-		)
-	}
-	testing.expect(
-		t,
-		process_user_mailboxes(f.actor, &f.msg_ctx),
-		"the actor must keep running",
-	)
+	runtime_actor_run(&h)
 
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
 	expect_every_entry_at(t, before, HANDLER_TEMP_TEST_MESSAGES)
 	testing.expect_value(t, temp_used(), before)
 }
@@ -231,48 +256,51 @@ test_messages_from_the_mailbox_leave_the_temp_arena_where_they_found_it :: proc(
 test_system_messages_and_stop_signals_leave_the_temp_arena_where_they_found_it :: proc(
 	t: ^testing.T,
 ) {
-	sync.lock(&global_registry_swap_mutex)
-	defer sync.unlock(&global_registry_swap_mutex)
-	f := make_loop_fixture(eat_temp_on_a_message)
-	defer destroy_loop_fixture(f)
-	f.actor.behaviour.on_child_terminated = eat_temp_on_a_child_ending
-	before := give_the_temp_arena_a_block()
-
-	record_direct_child(f.actor, HANDLER_TEMP_TEST_CHILD)
-	intercept := ti.Test_Intercept {
-		self_pid = u64(HANDLER_TEMP_TEST_CHILD),
-	}
-	ti.test_intercept = &intercept
-	sent := send(
-		f.actor.pid,
-		Actor_Stopped {
-			reason = .NORMAL,
-			restart_policy = .TEMPORARY,
-			child_name = "child",
-			child_index = -1,
-		},
-		f.actor,
-	)
-	ti.test_intercept = nil
-	testing.expect_value(t, sent, Send_Error.OK)
-	testing.expect(
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
 		t,
-		process_system_mailbox(f.actor, &f.msg_ctx),
-		"the actor must keep running",
+		&h,
+		"temp eater",
+		Temp_Eater{},
+		Actor_Behaviour(Temp_Eater) {
+			handle_message = eat_temp_on_a_harness_message,
+			on_child_terminated = eat_temp_on_a_harness_child_ending,
+		},
 	)
-
+	if !opened do return
+	by_message := pack_pid(Handle{idx = 41, gen = 1})
+	by_signal := pack_pid(Handle{idx = 42, gen = 1})
+	signal_spawn_to_parent(h.actor, by_message)
+	signal_spawn_to_parent(h.actor, by_signal)
+	testing.expect_value(
+		t,
+		runtime_actor_queue(
+			&h,
+			Actor_Stopped {
+				reason = .NORMAL,
+				restart_policy = .TEMPORARY,
+				child_name = "child",
+				child_index = -1,
+			},
+			from = by_message,
+		),
+		Send_Error.OK,
+	)
 	child := new(Actor)
 	defer free(child)
 	child.opts.restart_policy = .TEMPORARY
-	child.stop_signal.pid = HANDLER_TEMP_TEST_CHILD
+	child.stop_signal.pid = by_signal
 	child.stop_signal.reason = .NORMAL
-	record_direct_child(f.actor, HANDLER_TEMP_TEST_CHILD)
-	push_stop_signal(f.actor, child)
-	process_stop_signals(f.actor)
+	push_stop_signal(h.actor, child)
+	before := give_the_temp_arena_a_block()
 
+	runtime_actor_run(&h)
+
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
 	expect_every_entry_at(t, before, 2)
-	testing.expect_value(t, len(f.actor.children), 0)
 	testing.expect_value(t, temp_used(), before)
+	testing.expect_value(t, len(h.snapshot.children), 0)
 }
 
 @(test)
@@ -312,11 +340,11 @@ test_a_handler_suspended_mid_message_keeps_its_temp_memory_while_another_runs ::
 	if !testing.expect_value(t, created, coro.Result.Success) do return
 	defer coro.destroy(co)
 
-	push_local(suspended, inline_message(Note{n = 0}))
+	push_to_local_ring(suspended.actor, inline_message(Note{n = 0}))
 	testing.expect_value(t, coro.resume(co), coro.Result.Success)
 	if !testing.expect_value(t, coro.status(co), coro.State.Suspended) do return
 
-	for n in 0 ..< HANDLER_TEMP_TEST_MESSAGES do push_local(other, inline_message(Note{n = n}))
+	for n in 0 ..< HANDLER_TEMP_TEST_MESSAGES do push_to_local_ring(other.actor, inline_message(Note{n = n}))
 	testing.expect(
 		t,
 		process_user_mailboxes(other.actor, &other.msg_ctx),
@@ -528,26 +556,30 @@ test_handler_temp_abandon_rewinds_when_the_panicked_actor_held_the_last_handlers
 	testing.expect_value(t, temp.total_used, before)
 }
 
-@(private = "file")
-eat_temp_in_a_callback :: proc(data: rawptr) {
-	note_entry_and_eat_temp()
-}
-
 @(test)
 test_init_and_terminate_leave_the_temp_arena_where_they_found_it :: proc(
 	t: ^testing.T,
 ) {
-	f := make_loop_fixture(eat_temp_on_a_message)
-	defer destroy_loop_fixture(f)
-	f.actor.behaviour.init = eat_temp_in_a_callback
-	f.actor.behaviour.terminate = eat_temp_in_a_callback
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
+		t,
+		&h,
+		"temp eater",
+		Temp_Eater{},
+		Actor_Behaviour(Temp_Eater) {
+			handle_message = eat_temp_on_a_harness_message,
+			init = eat_temp_in_a_callback,
+			terminate = eat_temp_in_a_callback,
+		},
+	)
+	if !opened do return
 	before := give_the_temp_arena_a_block()
 
-	run_init_handlers(f.actor, f.actor_ctx)
-	testing.expect_value(t, temp_used(), before)
-	run_terminate_handlers(f.actor, f.actor_ctx)
+	runtime_actor_run(&h)
 
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
 	expect_every_entry_at(t, before, 2)
 	testing.expect_value(t, temp_used(), before)
-	testing.expect_value(t, f.actor_ctx.handlers_running, 0)
+	testing.expect_value(t, h.actor.actor_ctx.handlers_running, 0)
 }

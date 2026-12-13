@@ -764,6 +764,7 @@ supervisor_panicking_after_a_group_wait_hands_every_put_aside_signal_to_the_node
 
 	die(f, 1)
 	runtime_actor_run(&f.h)
+	testing.expect_value(t, f.supervisor.actor_ctx.handlers_running, 0)
 	testing.expect_value(t, handlers_running_on_this_thread, 0)
 
 	testing.expect_value(t, f.h.ending, Runtime_Ending.Without_Idle)

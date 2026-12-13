@@ -1,9 +1,6 @@
 package actod
 
-import "../../test_harness/ti"
 import "core:mem"
-import "core:strings"
-import "core:sync"
 import "core:testing"
 
 @(private = "file")
@@ -36,112 +33,113 @@ destroy_batchless_actor :: proc(f: ^Batchless_Actor) {
 	free(f)
 }
 
+@(private = "file")
+Batch_Counter :: struct {
+	messages: int,
+}
+
+@(private = "file")
+count_batch_message :: proc(data: ^Batch_Counter, from: PID, content: any) {
+	data.messages += 1
+}
+
+@(private = "file")
+open_actor_that_cannot_hold_a_batch :: proc(
+	t: ^testing.T,
+	h: ^Runtime_Actor,
+) -> bool {
+	opened := runtime_actor_open(
+		t,
+		h,
+		"batchless",
+		Batch_Counter{},
+		Actor_Behaviour(Batch_Counter){handle_message = count_batch_message},
+		"batchless stops: its arena is full",
+	)
+	h.intercept.fail_make = "message batch"
+	return opened
+}
+
+@(private = "file")
+expect_stopped_without_a_batch :: proc(
+	t: ^testing.T,
+	h: ^Runtime_Actor,
+	reason: Termination_Reason,
+) {
+	testing.expect_value(t, h.ending, Runtime_Ending.Without_Idle)
+	testing.expect_value(t, h.snapshot.state, Actor_State.THREAD_STOPPED)
+	testing.expect_value(t, h.snapshot.reason, reason)
+	testing.expect_value(t, h.owned_seen, 1)
+	testing.expect_value(t, runtime_actor_data(h, Batch_Counter).messages, 0)
+	testing.expect(t, h.actor.msg_ctx.message_batch == nil)
+}
+
 @(test)
-test_an_actor_whose_arena_is_full_before_its_first_message_stops_instead_of_trapping :: proc(
+test_a_mailbox_message_to_an_actor_whose_arena_is_full_stops_it_instead_of_trapping :: proc(
 	t: ^testing.T,
 ) {
-	f := make_batchless_actor()
-	defer destroy_batchless_actor(f)
-	ctx := message_processing_context_init(&f.actor, context.allocator)
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	if !open_actor_that_cannot_hold_a_batch(t, &h) do return
+	testing.expect_value(t, runtime_actor_queue(&h, 1), Send_Error.OK)
+	runtime_actor_run(&h)
 
-	msg: Message
-	msg.inline_type = int
-	testing.expect(t, mpsc_push(&f.actor.mailbox, msg))
+	expect_stopped_without_a_batch(t, &h, .INTERNAL_ERROR)
+	testing.expect_value(t, mpsc_size(&h.actor.mailbox), 1)
+}
 
-	intercept := ti.Test_Intercept {
-		fail_make = "message batch",
-	}
-	line: Captured_Line
-	defer delete(line.text)
-	previous := context.logger
-	context.logger = capture_line(&line)
-	defer context.logger = previous
-	ti.test_intercept = &intercept
-	user_continues := process_user_mailboxes(&f.actor, &ctx)
-	ti.test_intercept = nil
-
-	testing.expect(t, !user_continues, "the actor must stop, not trap")
+@(test)
+test_a_system_message_to_an_actor_whose_arena_is_full_stops_it_instead_of_trapping :: proc(
+	t: ^testing.T,
+) {
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	if !open_actor_that_cannot_hold_a_batch(t, &h) do return
 	testing.expect_value(
 		t,
-		sync.atomic_load(&f.actor.state),
-		Actor_State.STOPPING,
+		runtime_actor_queue(&h, Rename_Actor{new_name = "other"}),
+		Send_Error.OK,
 	)
-	testing.expect_value(
-		t,
-		f.actor.termination_reason,
-		Termination_Reason.INTERNAL_ERROR,
-	)
-	testing.expect_value(t, mpsc_size(&f.actor.mailbox), 1)
-	testing.expect_value(t, ctx.message_batch == nil, true)
+	runtime_actor_run(&h)
 
-	f.actor.state = .RUNNING
-	testing.expect(t, mpsc_push(&f.actor.system_mailbox, msg))
-	ti.test_intercept = &intercept
-	system_continues := process_system_mailbox(&f.actor, &ctx)
-	ti.test_intercept = nil
+	expect_stopped_without_a_batch(t, &h, .INTERNAL_ERROR)
+}
 
-	testing.expect(t, !system_continues, "the actor must stop, not trap")
-	testing.expect_value(
-		t,
-		sync.atomic_load(&f.actor.state),
-		Actor_State.STOPPING,
-	)
-	testing.expect_value(
-		t,
-		f.actor.termination_reason,
-		Termination_Reason.INTERNAL_ERROR,
-	)
+@(test)
+test_a_same_worker_message_to_an_actor_whose_arena_is_full_stops_it_instead_of_trapping :: proc(
+	t: ^testing.T,
+) {
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	if !open_actor_that_cannot_hold_a_batch(t, &h) do return
+	push_to_local_ring(h.actor, inline_message(1))
+	runtime_actor_run(&h)
 
-	f.actor.state = .RUNNING
-	f.actor.local_write = 1
-	ti.test_intercept = &intercept
-	local_continues := process_user_mailboxes(&f.actor, &ctx)
-	ti.test_intercept = nil
-
-	testing.expect(t, !local_continues, "the actor must stop, not trap")
-	testing.expect_value(t, f.actor.local_read, 0)
-	testing.expect_value(t, f.actor.local_write, 1)
-	testing.expect(
-		t,
-		strings.contains(line.text, "batchless stops: its arena is full"),
-		line.text,
-	)
+	expect_stopped_without_a_batch(t, &h, .INTERNAL_ERROR)
+	testing.expect_value(t, h.actor.local_read, 0)
+	testing.expect_value(t, h.actor.local_write, 1)
 }
 
 @(test)
 test_an_actor_told_to_terminate_with_a_full_arena_stops_with_the_reason_it_was_given :: proc(
 	t: ^testing.T,
 ) {
-	f := make_batchless_actor()
-	defer destroy_batchless_actor(f)
-	ctx := message_processing_context_init(&f.actor, context.allocator)
-
-	other: Message
-	other.inline_type = int
-	testing.expect(t, mpsc_push(&f.actor.system_mailbox, other))
-	terminate: Message
-	terminate.inline_type = Terminate
-	(^Terminate)(&terminate.inline_data).reason = .SHUTDOWN
-	testing.expect(t, mpsc_push(&f.actor.system_mailbox, terminate))
-
-	intercept := ti.Test_Intercept {
-		fail_make = "message batch",
-	}
-	line: Captured_Line
-	defer delete(line.text)
-	previous := context.logger
-	context.logger = capture_line(&line)
-	defer context.logger = previous
-	ti.test_intercept = &intercept
-	continues := process_system_mailbox(&f.actor, &ctx)
-	ti.test_intercept = nil
-
-	testing.expect(t, !continues, "the actor must stop")
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	if !open_actor_that_cannot_hold_a_batch(t, &h) do return
 	testing.expect_value(
 		t,
-		f.actor.termination_reason,
-		Termination_Reason.SHUTDOWN,
+		runtime_actor_queue(&h, Rename_Actor{new_name = "other"}),
+		Send_Error.OK,
 	)
+	testing.expect_value(
+		t,
+		runtime_actor_queue(&h, Terminate{reason = .SHUTDOWN}),
+		Send_Error.OK,
+	)
+	runtime_actor_run(&h)
+
+	expect_stopped_without_a_batch(t, &h, .SHUTDOWN)
 }
 
 @(test)

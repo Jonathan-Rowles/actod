@@ -18,16 +18,18 @@ Runtime_Ending :: enum {
 }
 
 Runtime_Snapshot :: struct {
-	state:         Actor_State,
-	reason:        Termination_Reason,
-	children:      []PID,
-	sends:         int,
-	terminates:    int,
-	timers:        int,
-	timer_cancels: int,
-	spawns:        int,
-	broadcasts:    int,
-	publishes:     int,
+	state:                      Actor_State,
+	stopped_head_empty:         bool,
+	pending_stop_signals_empty: bool,
+	reason:                     Termination_Reason,
+	children:                   []PID,
+	sends:                      int,
+	terminates:                 int,
+	timers:                     int,
+	timer_cancels:              int,
+	spawns:                     int,
+	broadcasts:                 int,
+	publishes:                  int,
 }
 
 Runtime_Actor :: struct {
@@ -93,15 +95,19 @@ runtime_actor_on_idle :: proc(data: rawptr) {
 runtime_actor_take_snapshot :: proc(h: ^Runtime_Actor) {
 	h.snapshot_taken = true
 	h.snapshot = Runtime_Snapshot {
-		state         = sync.atomic_load(&h.actor.state),
-		reason        = h.actor.termination_reason,
-		sends         = len(h.sends),
-		terminates    = len(h.terminates),
-		timers        = len(h.timers),
-		timer_cancels = len(h.timer_cancels),
-		spawns        = len(h.spawns),
-		broadcasts    = len(h.broadcasts),
-		publishes     = len(h.publishes),
+		state                      = sync.atomic_load(&h.actor.state),
+		stopped_head_empty         = sync.atomic_load(
+			&h.actor.stopped_head,
+		) == nil,
+		pending_stop_signals_empty = h.actor.pending_stop_signals == nil,
+		reason                     = h.actor.termination_reason,
+		sends                      = len(h.sends),
+		terminates                 = len(h.terminates),
+		timers                     = len(h.timers),
+		timer_cancels              = len(h.timer_cancels),
+		spawns                     = len(h.spawns),
+		broadcasts                 = len(h.broadcasts),
+		publishes                  = len(h.publishes),
 	}
 	h.snapshot.children = make([]PID, len(h.actor.children), h.test_allocator)
 	for child, i in h.actor.children do h.snapshot.children[i] = child.pid

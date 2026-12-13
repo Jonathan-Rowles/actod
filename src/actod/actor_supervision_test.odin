@@ -2,8 +2,6 @@ package actod
 
 import "../../test_harness/ti"
 import "base:runtime"
-import "core:c/libc"
-import "core:log"
 import "core:slice"
 import "core:sync"
 import "core:testing"
@@ -231,15 +229,20 @@ reap_at_fake_node :: proc "contextless" (data: rawptr) {
 	for child := take_stop_signals(f.node);
 	    child != nil;
 	    child = cast(^Actor)child.stop_signal.next {
-		record_event({kind = .Reaped, pid = child.stop_signal.pid})
-		remove(&NODE.actor_registry, child.stop_signal.pid)
+		reaped := child.stop_signal.pid
+		if reaped == f.h.pid {
+			if f.record_own_reap do record_event({kind = .Reaped, pid = reaped})
+			continue
+		}
+		record_event({kind = .Reaped, pid = reaped})
+		remove(&NODE.actor_registry, reaped)
 		if f.after_reap != nil do f.after_reap(f, child.stop_signal.pid)
 	}
 }
 
 @(private = "file")
 record_terminated :: proc(
-	data: rawptr,
+	data: ^Supervisor_Data,
 	child_pid: PID,
 	child_name: string,
 	reason: Termination_Reason,
@@ -257,7 +260,7 @@ record_terminated :: proc(
 
 @(private = "file")
 record_restarted :: proc(
-	data: rawptr,
+	data: ^Supervisor_Data,
 	old_pid: PID,
 	new_pid: PID,
 	restart_count: int,
@@ -273,7 +276,7 @@ record_restarted :: proc(
 }
 
 @(private = "file")
-record_started :: proc(data: rawptr, child_pid: PID) {
+record_started :: proc(data: ^Supervisor_Data, child_pid: PID) {
 	record_event({kind = .Started, pid = child_pid})
 }
 
@@ -320,30 +323,39 @@ respawned :: proc(child: int, nth: int) -> PID {
 
 @(private = "file")
 Group_Fixture :: struct {
-	saved_registry: PID_Map(rawptr, PID),
-	test_registry:  ^PID_Map(rawptr, PID),
-	node:           ^Actor,
-	supervisor:     ^Actor,
-	children:       [MAX_GROUP_CHILDREN]^Actor,
-	pids:           [MAX_GROUP_CHILDREN]PID,
-	captured:       [dynamic]ti.Captured_Terminate,
-	intercept:      ti.Test_Intercept,
-	clock:          ti.Det_State,
-	after_reap:     proc(f: ^Group_Fixture, reaped: PID),
+	h:               Runtime_Actor,
+	node:            ^Actor,
+	supervisor:      ^Actor,
+	children:        [MAX_GROUP_CHILDREN]^Actor,
+	pids:            [MAX_GROUP_CHILDREN]PID,
+	after_reap:      proc(f: ^Group_Fixture, reaped: PID),
+	record_own_reap: bool,
 }
 
 @(private = "file")
 new_group_fixture :: proc(
+	t: ^testing.T,
 	strategy: Supervision_Strategy,
 	child_count: int,
+	on_restarted := record_restarted,
 ) -> ^Group_Fixture {
 	f := new(Group_Fixture)
-	sync.lock(&global_registry_swap_mutex)
-	f.saved_registry = NODE.actor_registry
-	f.test_registry = make_test_registry()
-	clear(f.test_registry)
-	NODE.actor_registry = f.test_registry^
-	if sync.atomic_load(&NODE.reclaim.epoch) == 0 do sync.atomic_store(&NODE.reclaim.epoch, 1)
+	opened := runtime_actor_open(
+		t,
+		&f.h,
+		"group supervisor",
+		Supervisor_Data{},
+		Actor_Behaviour(Supervisor_Data) {
+			handle_message = ignore_message,
+			on_child_terminated = record_terminated,
+			on_child_restarted = on_restarted,
+			on_child_started = record_started,
+		},
+	)
+	if !opened {
+		free(f)
+		return nil
+	}
 
 	f.node = new(Actor)
 	f.node.data = f
@@ -352,16 +364,10 @@ new_group_fixture :: proc(
 	f.node.pid = node_pid
 	NODE.pid = node_pid
 
-	f.supervisor = new(Actor)
-	f.supervisor.pid = pack_pid(Handle{idx = 90, gen = 1})
-	f.supervisor.state = .RUNNING
+	f.supervisor = f.h.actor
 	f.supervisor.opts.supervision_strategy = strategy
 	f.supervisor.opts.max_restarts = 3
 	f.supervisor.opts.restart_window = time.Hour
-	f.supervisor.behaviour.on_child_terminated = record_terminated
-	f.supervisor.behaviour.on_child_restarted = record_restarted
-	f.supervisor.behaviour.on_child_started = record_started
-	f.supervisor.children = make([dynamic]Supervised_Child)
 
 	respawns := [MAX_GROUP_CHILDREN]SPAWN {
 		respawn_first,
@@ -400,29 +406,15 @@ new_group_fixture :: proc(
 
 	g_event_count = 0
 	g_spawn_calls = {}
-	f.intercept.terminate_capture = &f.captured
-	ti.test_intercept = &f.intercept
-	f.clock = {
-		virtual_now     = time.unix(1_700_000_000, 0),
-		virtual_tick_ns = 1,
-	}
-	ti.det = &f.clock
 	return f
 }
 
 @(private = "file")
-destroy_group_fixture :: proc(f: ^Group_Fixture) {
-	ti.det = nil
-	ti.test_intercept = nil
-	delete(f.captured)
-	for child in f.children do if child != nil do free(child)
-	delete(f.supervisor.children)
-	free(f.supervisor)
-	free(f.node)
+destroy_group_fixture :: proc(t: ^testing.T, f: ^Group_Fixture) {
 	NODE.pid = 0
-	NODE.actor_registry = f.saved_registry
-	free(f.test_registry)
-	sync.unlock(&global_registry_swap_mutex)
+	runtime_actor_close(t, &f.h)
+	for child in f.children do if child != nil do free(child)
+	free(f.node)
 	free(f)
 }
 
@@ -448,9 +440,9 @@ expect_events :: proc(t: ^testing.T, expected: []Supervision_Event) {
 
 @(private = "file")
 expect_table :: proc(t: ^testing.T, f: ^Group_Fixture, expected: []PID) {
-	got := make([]PID, len(f.supervisor.children))
+	got := make([]PID, len(f.h.snapshot.children))
 	defer delete(got)
-	for child, i in f.supervisor.children do got[i] = child.pid
+	for child, i in f.h.snapshot.children do got[i] = child
 	testing.expectf(
 		t,
 		slice.equal(got, expected),
@@ -462,9 +454,10 @@ expect_table :: proc(t: ^testing.T, f: ^Group_Fixture, expected: []PID) {
 
 @(private = "file")
 expect_killed :: proc(t: ^testing.T, f: ^Group_Fixture, expected: []PID) {
-	got := make([]PID, len(f.captured))
+	captured := f.h.terminates[:f.h.snapshot.terminates]
+	got := make([]PID, len(captured))
 	defer delete(got)
-	for capture, i in f.captured {
+	for capture, i in captured {
 		got[i] = PID(capture.pid)
 		testing.expect_value(
 			t,
@@ -485,13 +478,16 @@ expect_killed :: proc(t: ^testing.T, f: ^Group_Fixture, expected: []PID) {
 one_for_all_hands_a_dead_sibling_in_the_same_batch_to_the_node_before_waiting_test :: proc(
 	t: ^testing.T,
 ) {
-	f := new_group_fixture(.ONE_FOR_ALL, 2)
-	defer destroy_group_fixture(f)
+	f := new_group_fixture(t, .ONE_FOR_ALL, 2)
+	if f == nil do return
+	defer destroy_group_fixture(t, f)
 	a, b := f.pids[0], f.pids[1]
 
 	die(f, 0)
 	die(f, 1)
-	process_stop_signals(f.supervisor)
+	runtime_actor_run(&f.h)
+
+	testing.expect_value(t, f.h.ending, Runtime_Ending.Idle)
 
 	expect_events(
 		t,
@@ -516,7 +512,7 @@ one_for_all_hands_a_dead_sibling_in_the_same_batch_to_the_node_before_waiting_te
 	expect_killed(t, f, {b})
 	testing.expect(
 		t,
-		sync.atomic_load(&f.supervisor.stopped_head) == nil,
+		f.h.snapshot.stopped_head_empty,
 		"every stop signal must be taken",
 	)
 }
@@ -561,8 +557,9 @@ die_on_kill_allocator_proc :: proc(
 sibling_dying_during_the_group_wait_is_handed_to_the_node_and_the_rest_handled_in_order_test :: proc(
 	t: ^testing.T,
 ) {
-	f := new_group_fixture(.REST_FOR_ONE, 3)
-	defer destroy_group_fixture(f)
+	f := new_group_fixture(t, .REST_FOR_ONE, 3)
+	if f == nil do return
+	defer destroy_group_fixture(t, f)
 	x, a, b := f.pids[0], f.pids[1], f.pids[2]
 
 	hook := Die_On_Kill {
@@ -570,7 +567,7 @@ sibling_dying_during_the_group_wait_is_handed_to_the_node_and_the_rest_handled_i
 		fixture = f,
 		deaths  = {0, 2},
 	}
-	f.captured = make(
+	f.h.terminates = make(
 		[dynamic]ti.Captured_Terminate,
 		runtime.Allocator {
 			procedure = die_on_kill_allocator_proc,
@@ -579,8 +576,9 @@ sibling_dying_during_the_group_wait_is_handed_to_the_node_and_the_rest_handled_i
 	)
 
 	die(f, 1)
-	process_stop_signals(f.supervisor)
-	process_stop_signals(f.supervisor)
+	runtime_actor_run(&f.h)
+
+	testing.expect_value(t, f.h.ending, Runtime_Ending.Idle)
 
 	testing.expect(
 		t,
@@ -636,7 +634,7 @@ sibling_dying_during_the_group_wait_is_handed_to_the_node_and_the_rest_handled_i
 	expect_killed(t, f, {b, respawned(1, 1), respawned(2, 1)})
 	testing.expect(
 		t,
-		sync.atomic_load(&f.supervisor.stopped_head) == nil,
+		f.h.snapshot.stopped_head_empty,
 		"every stop signal must be taken",
 	)
 }
@@ -645,14 +643,17 @@ sibling_dying_during_the_group_wait_is_handed_to_the_node_and_the_rest_handled_i
 rest_for_one_hands_over_only_the_dead_siblings_in_its_range_test :: proc(
 	t: ^testing.T,
 ) {
-	f := new_group_fixture(.REST_FOR_ONE, 3)
-	defer destroy_group_fixture(f)
+	f := new_group_fixture(t, .REST_FOR_ONE, 3)
+	if f == nil do return
+	defer destroy_group_fixture(t, f)
 	x, a, b := f.pids[0], f.pids[1], f.pids[2]
 
 	die(f, 1)
 	die(f, 0)
 	die(f, 2)
-	process_stop_signals(f.supervisor)
+	runtime_actor_run(&f.h)
+
+	testing.expect_value(t, f.h.ending, Runtime_Ending.Idle)
 
 	expect_events(
 		t,
@@ -703,7 +704,7 @@ rest_for_one_hands_over_only_the_dead_siblings_in_its_range_test :: proc(
 	expect_killed(t, f, {b, respawned(1, 1), respawned(2, 1)})
 	testing.expect(
 		t,
-		sync.atomic_load(&f.supervisor.stopped_head) == nil,
+		f.h.snapshot.stopped_head_empty,
 		"every stop signal must be taken",
 	)
 }
@@ -712,33 +713,38 @@ rest_for_one_hands_over_only_the_dead_siblings_in_its_range_test :: proc(
 stopping_parent_hands_a_dead_child_on_its_chain_to_the_node_before_waiting_test :: proc(
 	t: ^testing.T,
 ) {
-	f := new_group_fixture(.ONE_FOR_ONE, 1)
-	defer destroy_group_fixture(f)
+	f := new_group_fixture(t, .ONE_FOR_ONE, 1)
+	if f == nil do return
+	defer destroy_group_fixture(t, f)
 	child := f.pids[0]
 
-	die(f, 0)
-	f.supervisor.state = .STOPPING
-	terminate_children(f.supervisor)
+	clock_before := f.h.clock.virtual_tick_ns
 
+	die(f, 0)
+	runtime_actor_queue(&f.h, Terminate{reason = .NORMAL})
+	runtime_actor_run(&f.h)
+
+	testing.expect_value(t, f.h.ending, Runtime_Ending.Without_Idle)
+	testing.expect_value(t, f.h.clock.virtual_tick_ns, clock_before)
 	expect_events(t, {{kind = .Reaped, pid = child}})
-	if testing.expect_value(t, len(f.captured), 1) {
-		testing.expect_value(t, PID(f.captured[0].pid), child)
+	if testing.expect_value(t, len(f.h.terminates), 1) {
+		testing.expect_value(t, PID(f.h.terminates[0].pid), child)
 		testing.expect_value(
 			t,
-			Termination_Reason(f.captured[0].reason),
+			Termination_Reason(f.h.terminates[0].reason),
 			Termination_Reason.SHUTDOWN,
 		)
 	}
 	testing.expect(
 		t,
-		sync.atomic_load(&f.supervisor.stopped_head) == nil,
+		f.h.snapshot.stopped_head_empty,
 		"every stop signal must be taken",
 	)
 }
 
 @(private = "file")
 panic_on_restart :: proc(
-	data: rawptr,
+	data: ^Supervisor_Data,
 	old_pid: PID,
 	new_pid: PID,
 	restart_count: int,
@@ -750,52 +756,33 @@ panic_on_restart :: proc(
 supervisor_panicking_after_a_group_wait_hands_every_put_aside_signal_to_the_node_test :: proc(
 	t: ^testing.T,
 ) {
-	f := new_group_fixture(.REST_FOR_ONE, 4)
-	defer destroy_group_fixture(f)
+	f := new_group_fixture(t, .REST_FOR_ONE, 4, panic_on_restart)
+	if f == nil do return
+	defer destroy_group_fixture(t, f)
+	f.record_own_reap = true
 	x, a, b, outside_table := f.pids[0], f.pids[1], f.pids[2], f.pids[3]
 	pop(&f.supervisor.children)
-	f.supervisor.behaviour.on_child_restarted = panic_on_restart
 
 	hook := Die_On_Kill {
 		backing = context.allocator,
 		fixture = f,
 		deaths  = {0, 3, 2},
 	}
-	f.captured = make(
+	f.h.terminates = make(
 		[dynamic]ti.Captured_Terminate,
 		runtime.Allocator {
 			procedure = die_on_kill_allocator_proc,
 			data = &hook,
 		},
 	)
-	clock_before := f.clock.virtual_tick_ns
+	clock_before := f.h.clock.virtual_tick_ns
 
-	saved_actor_context := current_actor_context
-	actor_ctx: Actor_Context
-	current_actor_context = &actor_ctx
-	f.supervisor.actor_ctx = &actor_ctx
 	die(f, 1)
-	{
-		context.assertion_failure_proc = actor_panic_handler
-		context.logger = log.nil_logger()
-		context.allocator = context.temp_allocator
-		if libc.setjmp(cast(^libc.jmp_buf)&actor_ctx.panic_jmp_buf) != 0 {
-			actor_panic_teardown(f.supervisor, &actor_ctx)
-		} else {
-			process_stop_signals(f.supervisor)
-		}
-	}
-	free_all(context.temp_allocator)
-	current_actor_context = saved_actor_context
-	f.supervisor.actor_ctx = nil
-	testing.expect_value(t, actor_ctx.handlers_running, 0)
+	runtime_actor_run(&f.h)
 	testing.expect_value(t, handlers_running_on_this_thread, 0)
 
-	testing.expect(
-		t,
-		actor_ctx.panic_recovery_done,
-		"the restart callback must panic",
-	)
+	testing.expect_value(t, f.h.ending, Runtime_Ending.Without_Idle)
+	testing.expect_value(t, f.h.snapshot.reason, Termination_Reason.ABNORMAL)
 	expect_events(
 		t,
 		{
@@ -813,15 +800,15 @@ supervisor_panicking_after_a_group_wait_hands_every_put_aside_signal_to_the_node
 			{kind = .Reaped, pid = f.supervisor.pid},
 		},
 	)
-	testing.expect_value(t, f.clock.virtual_tick_ns, clock_before)
+	testing.expect_value(t, f.h.clock.virtual_tick_ns, clock_before)
 	testing.expect(
 		t,
-		f.supervisor.pending_stop_signals == nil,
+		f.h.snapshot.pending_stop_signals_empty,
 		"no stop signal may stay put aside",
 	)
 	testing.expect(
 		t,
-		sync.atomic_load(&f.supervisor.stopped_head) == nil,
+		f.h.snapshot.stopped_head_empty,
 		"every stop signal must be taken",
 	)
 }
@@ -841,8 +828,9 @@ kill_the_rest_after_the_first_round :: proc(f: ^Group_Fixture, reaped: PID) {
 signals_put_aside_across_poll_rounds_are_handled_in_arrival_order_test :: proc(
 	t: ^testing.T,
 ) {
-	f := new_group_fixture(.REST_FOR_ONE, 6)
-	defer destroy_group_fixture(f)
+	f := new_group_fixture(t, .REST_FOR_ONE, 6)
+	if f == nil do return
+	defer destroy_group_fixture(t, f)
 	early, late, a, first_waited, second_waited, spawned_in_wait :=
 		f.pids[0], f.pids[1], f.pids[2], f.pids[3], f.pids[4], f.pids[5]
 	pop(&f.supervisor.children)
@@ -855,7 +843,7 @@ signals_put_aside_across_poll_rounds_are_handled_in_arrival_order_test :: proc(
 		fixture = f,
 		deaths  = {3},
 	}
-	f.captured = make(
+	f.h.terminates = make(
 		[dynamic]ti.Captured_Terminate,
 		runtime.Allocator {
 			procedure = die_on_kill_allocator_proc,
@@ -865,10 +853,9 @@ signals_put_aside_across_poll_rounds_are_handled_in_arrival_order_test :: proc(
 
 	die(f, 2)
 	die(f, 0)
-	{
-		context.logger = log.nil_logger()
-		process_stop_signals(f.supervisor)
-	}
+	runtime_actor_run(&f.h)
+
+	testing.expect_value(t, f.h.ending, Runtime_Ending.Idle)
 
 	expect_events(
 		t,
@@ -908,12 +895,12 @@ signals_put_aside_across_poll_rounds_are_handled_in_arrival_order_test :: proc(
 	expect_table(t, f, {a, first_waited, second_waited})
 	testing.expect(
 		t,
-		f.supervisor.pending_stop_signals == nil,
+		f.h.snapshot.pending_stop_signals_empty,
 		"no stop signal may stay put aside",
 	)
 	testing.expect(
 		t,
-		sync.atomic_load(&f.supervisor.stopped_head) == nil,
+		f.h.snapshot.stopped_head_empty,
 		"every stop signal must be taken",
 	)
 }
@@ -922,20 +909,20 @@ signals_put_aside_across_poll_rounds_are_handled_in_arrival_order_test :: proc(
 remote_child_group_restart_handles_the_local_signals_it_put_aside_test :: proc(
 	t: ^testing.T,
 ) {
-	f := new_group_fixture(.REST_FOR_ONE, 3)
-	defer destroy_group_fixture(f)
+	f := new_group_fixture(t, .REST_FOR_ONE, 3)
+	if f == nil do return
+	defer destroy_group_fixture(t, f)
 	x, b := f.pids[0], f.pids[2]
 	remote := pack_pid(Handle{idx = 95, gen = 1}, NODE.node_id + 1)
 	f.supervisor.children[1].pid = remote
 	f.children[0].opts.restart_policy = .TEMPORARY
-	f.intercept.self_pid = u64(remote)
 
 	hook := Die_On_Kill {
 		backing = context.allocator,
 		fixture = f,
 		deaths  = {0, 2},
 	}
-	f.captured = make(
+	f.h.terminates = make(
 		[dynamic]ti.Captured_Terminate,
 		runtime.Allocator {
 			procedure = die_on_kill_allocator_proc,
@@ -943,37 +930,19 @@ remote_child_group_restart_handles_the_local_signals_it_put_aside_test :: proc(
 		},
 	)
 
-	system_entries := make([]Entry(Message), 2)
-	defer delete(system_entries)
-	mpsc_init_external(
-		&f.supervisor.system_mailbox,
-		system_entries,
-		entries_zeroed = true,
+	runtime_actor_queue(
+		&f.h,
+		Actor_Stopped {
+			reason = .ABNORMAL,
+			restart_policy = .PERMANENT,
+			child_name = "remote-child",
+			child_index = -1,
+		},
+		from = remote,
 	)
-	f.supervisor.allocator = context.allocator
-	pool_init(&f.supervisor.pool, context.allocator)
-	defer cleanup_pool(&f.supervisor.pool)
-	ctx := message_processing_context_init(f.supervisor, context.allocator)
+	runtime_actor_run(&f.h)
 
-	stopped := Actor_Stopped {
-		reason         = .ABNORMAL,
-		restart_policy = .PERMANENT,
-		child_name     = "remote-child",
-		child_index    = -1,
-	}
-	testing.expect_value(
-		t,
-		send(f.supervisor.pid, stopped, f.supervisor),
-		Send_Error.OK,
-	)
-	testing.expect(
-		t,
-		process_system_mailbox(f.supervisor, &ctx),
-		"the supervisor must keep running",
-	)
-	free(raw_data(ctx.message_batch))
-	free(raw_data(ctx.free_buffer.entries))
-
+	testing.expect_value(t, f.h.ending, Runtime_Ending.Idle)
 	expect_events(
 		t,
 		{
@@ -1008,12 +977,12 @@ remote_child_group_restart_handles_the_local_signals_it_put_aside_test :: proc(
 	expect_killed(t, f, {b})
 	testing.expect(
 		t,
-		f.supervisor.pending_stop_signals == nil,
+		f.h.snapshot.pending_stop_signals_empty,
 		"no stop signal may stay put aside",
 	)
 	testing.expect(
 		t,
-		sync.atomic_load(&f.supervisor.stopped_head) == nil,
+		f.h.snapshot.stopped_head_empty,
 		"every stop signal must be taken",
 	)
 }

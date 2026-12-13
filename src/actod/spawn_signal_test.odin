@@ -2,6 +2,7 @@ package actod
 
 import "../../test_harness/ti"
 import "base:runtime"
+import "core:slice"
 import "core:sync"
 import "core:testing"
 
@@ -128,31 +129,6 @@ spawn_signal_keeps_every_idle_predicate_awake_test :: proc(t: ^testing.T) {
 }
 
 @(test)
-spawn_signals_register_once_each_in_push_order_test :: proc(t: ^testing.T) {
-	f := make_spawn_signal_fixture()
-	defer destroy_spawn_signal_fixture(&f)
-	f.actor.behaviour.on_idle = nil
-
-	signal_spawn_to_parent(f.actor, 11)
-	signal_spawn_to_parent(f.actor, 12)
-	signal_spawn_to_parent(f.actor, 13)
-	testing.expect_value(t, len(f.actor.children), 0)
-
-	process_spawn_signals(f.actor)
-	process_spawn_signals(f.actor)
-
-	if !testing.expect_value(t, len(f.actor.children), 3) do return
-	testing.expect_value(t, f.actor.children[0].pid, PID(11))
-	testing.expect_value(t, f.actor.children[1].pid, PID(12))
-	testing.expect_value(t, f.actor.children[2].pid, PID(13))
-	testing.expect(
-		t,
-		sync.atomic_load(&f.actor.spawned_head) == nil,
-		"the drain must empty the chain",
-	)
-}
-
-@(test)
 spawn_signal_to_a_closed_parent_is_released_by_its_pusher_test :: proc(
 	t: ^testing.T,
 ) {
@@ -167,31 +143,6 @@ spawn_signal_to_a_closed_parent_is_released_by_its_pusher_test :: proc(
 		t,
 		sync.atomic_load(&f.actor.spawned_head) == nil,
 		"a pusher that finds the chain closed must take its signal back off it",
-	)
-	testing.expect_value(t, len(f.actor.children), 0)
-}
-
-@(test)
-spawn_signals_left_on_a_dead_parent_are_released_test :: proc(t: ^testing.T) {
-	f := make_spawn_signal_fixture()
-	defer destroy_spawn_signal_fixture(&f)
-	f.actor.state = .STOPPING
-
-	for gen in u16(1) ..= 64 do signal_spawn_to_parent(f.actor, unregistered_local_pid(gen))
-	testing.expect(
-		t,
-		sync.atomic_load(&f.actor.spawned_head) != nil,
-		"a stopping parent keeps signals for its reaper",
-	)
-
-	f.actor.state = .TERMINATED
-	sync.atomic_store(&f.actor.spawned_closed, true)
-	release_spawn_signals(f.actor)
-
-	testing.expect(
-		t,
-		sync.atomic_load(&f.actor.spawned_head) == nil,
-		"the reaper must empty the chain",
 	)
 	testing.expect_value(t, len(f.actor.children), 0)
 }
@@ -296,6 +247,101 @@ stopped_child :: proc(pid: PID) -> ^Actor {
 	child.stop_signal.reason = .ABNORMAL
 	child.opts.restart_policy = .TEMPORARY
 	return child
+}
+
+@(test)
+spawn_signals_register_once_each_in_push_order_test :: proc(t: ^testing.T) {
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
+		t,
+		&h,
+		"spawn signal parent",
+		Stopped_Children{},
+		Actor_Behaviour(Stopped_Children) {
+			handle_message = ignore_stopped_children_message,
+		},
+	)
+	if !opened do return
+
+	pids := [3]PID {
+		unregistered_local_pid(1),
+		unregistered_local_pid(2),
+		unregistered_local_pid(3),
+	}
+	for pid in pids do signal_spawn_to_parent(h.actor, pid)
+	testing.expect_value(t, len(h.actor.children), 0)
+	runtime_actor_run(&h)
+
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
+	testing.expectf(
+		t,
+		slice.equal(h.snapshot.children, pids[:]),
+		"children %v, want %v",
+		h.snapshot.children,
+		pids,
+	)
+}
+
+@(private = "file")
+LATE_SPAWNS :: 64
+
+@(private = "file")
+signal_late_spawns :: proc(data: ^Stopped_Children) {
+	for gen in u16(1) ..= LATE_SPAWNS do signal_spawn_to_parent(data.parent, unregistered_local_pid(gen))
+}
+
+@(test)
+spawn_signals_left_on_a_dead_parent_are_released_test :: proc(t: ^testing.T) {
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
+		t,
+		&h,
+		"stopping parent",
+		Stopped_Children{},
+		Actor_Behaviour(Stopped_Children) {
+			handle_message = ignore_stopped_children_message,
+			terminate = signal_late_spawns,
+		},
+	)
+	if !opened do return
+	runtime_actor_data(&h, Stopped_Children).parent = h.actor
+	runtime_actor_run(&h)
+
+	testing.expect_value(t, h.ending, Runtime_Ending.Idle)
+	testing.expect(
+		t,
+		sync.atomic_load(&h.actor.spawned_head) != nil,
+		"a stopping parent keeps signals for its reaper",
+	)
+	testing.expect_value(t, len(h.terminates), 0)
+
+	reclaim_pin()
+	defer reclaim_unpin()
+	ti.test_intercept = &h.intercept
+	runtime_actor_cleanup(t, &h)
+	ti.test_intercept = nil
+
+	testing.expect(
+		t,
+		sync.atomic_load(&h.actor.spawned_head) == nil,
+		"the reaper must empty the chain",
+	)
+	testing.expect_value(t, len(h.actor.children), 0)
+	if !testing.expect_value(t, len(h.terminates), LATE_SPAWNS) do return
+	for terminated, i in h.terminates {
+		testing.expect_value(
+			t,
+			PID(terminated.pid),
+			unregistered_local_pid(u16(i + 1)),
+		)
+		testing.expect_value(
+			t,
+			terminated.reason,
+			ti.Termination_Reason.SHUTDOWN,
+		)
+	}
 }
 
 @(test)

@@ -141,16 +141,20 @@ removed_sibling_reaped_as_it_is_stopped :: proc(
 		},
 	)
 
-	runtime_actor_queue(
-		&h,
-		Actor_Stopped {
-			child_pid = dying_pid,
-			reason = .ABNORMAL,
-			restart_policy = .PERMANENT,
-			child_name = "dying-child",
-			child_index = -1,
-		},
-		from = dying_pid,
+	testing.expect_value(
+		t,
+		runtime_actor_queue(
+			&h,
+			Actor_Stopped {
+				child_pid = dying_pid,
+				reason = .ABNORMAL,
+				restart_policy = .PERMANENT,
+				child_name = "dying-child",
+				child_index = -1,
+			},
+			from = dying_pid,
+		),
+		Send_Error.OK,
 	)
 	runtime_actor_run(&h)
 
@@ -706,7 +710,11 @@ stopping_parent_hands_a_dead_child_on_its_chain_to_the_node_before_waiting_test 
 	clock_before := f.h.clock.virtual_tick_ns
 
 	die(f, 0)
-	runtime_actor_queue(&f.h, Terminate{reason = .NORMAL})
+	testing.expect_value(
+		t,
+		runtime_actor_queue(&f.h, Terminate{reason = .NORMAL}),
+		Send_Error.OK,
+	)
 	runtime_actor_run(&f.h)
 
 	testing.expect_value(t, f.h.ending, Runtime_Ending.Without_Idle)
@@ -911,15 +919,19 @@ remote_child_group_restart_handles_the_local_signals_it_put_aside_test :: proc(
 		},
 	)
 
-	runtime_actor_queue(
-		&f.h,
-		Actor_Stopped {
-			reason = .ABNORMAL,
-			restart_policy = .PERMANENT,
-			child_name = "remote-child",
-			child_index = -1,
-		},
-		from = remote,
+	testing.expect_value(
+		t,
+		runtime_actor_queue(
+			&f.h,
+			Actor_Stopped {
+				reason = .ABNORMAL,
+				restart_policy = .PERMANENT,
+				child_name = "remote-child",
+				child_index = -1,
+			},
+			from = remote,
+		),
+		Send_Error.OK,
 	)
 	runtime_actor_run(&f.h)
 
@@ -990,7 +1002,11 @@ adoption_into_a_parent_that_stopped_first_keeps_the_old_parent_test :: proc(
 	)
 	if !testing.expect(t, adopter_added, "the adopter should register") do return
 
-	runtime_actor_queue(&h, Set_Parent{new_parent = adopter_pid})
+	testing.expect_value(
+		t,
+		runtime_actor_queue(&h, Set_Parent{new_parent = adopter_pid}),
+		Send_Error.OK,
+	)
 	remove(&NODE.actor_registry, adopter_pid)
 	runtime_actor_run(&h)
 

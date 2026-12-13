@@ -275,9 +275,13 @@ a_node_directory_that_cannot_be_allocated_is_not_sent :: proc(t: ^testing.T) {
 		u64(h.pid),
 		.Release,
 	)
-	runtime_actor_queue(
-		&h,
-		Connect_Request{node_id = DIRECTORY_PEER_ID, address = endpoint},
+	testing.expect_value(
+		t,
+		runtime_actor_queue(
+			&h,
+			Connect_Request{node_id = DIRECTORY_PEER_ID, address = endpoint},
+		),
+		Send_Error.OK,
 	)
 	runtime_actor_run(&h)
 	thread.join(peer)

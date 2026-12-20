@@ -2393,11 +2393,63 @@ expect_no_recv_after_recv_end :: proc(t: ^testing.T, err: net.Recv_Error) {
 	nbio_recv_callback(&ended, ring)
 	submit_nbio_recv(ring)
 
-	posted := ring.pending_recv
-	if posted != nil do nbio.remove(posted)
+	posted := ring.pending_recv != nil
+	ring_cancel_recv(ring)
 	testing.expect(
 		t,
-		posted == nil,
+		!posted,
 		"A ring whose recv ended should post no further recv",
 	)
+}
+
+@(test)
+test_ring_takes_no_bytes_after_its_in_flight_recv_is_cancelled :: proc(
+	t: ^testing.T,
+) {
+	loop_err := nbio.acquire_thread_event_loop()
+	if !testing.expectf(t, loop_err == nil, "No event loop: %v", loop_err) do return
+	defer nbio.release_thread_event_loop()
+
+	listener, listen_err := net.listen_tcp(
+		{address = net.IP4_Loopback, port = 0},
+	)
+	if !testing.expectf(t, listen_err == nil, "Listen failed: %v", listen_err) do return
+	defer net.close(listener)
+	endpoint, _ := net.bound_endpoint(listener)
+	client, dial_err := net.dial_tcp(endpoint)
+	if !testing.expectf(t, dial_err == nil, "Dial failed: %v", dial_err) do return
+	defer net.close(client)
+	peer, _, accept_err := net.accept_tcp(listener)
+	if !testing.expectf(t, accept_err == nil, "Accept failed: %v", accept_err) do return
+	defer net.close(peer)
+	associate_err := nbio.associate_socket(client)
+	if !testing.expectf(t, associate_err == nil, "Associate failed: %v", associate_err) do return
+
+	ring := make_test_ring(4, 4096)
+	defer destroy_connection_ring(ring)
+	ring.tcp_socket = client
+
+	submit_nbio_recv(ring)
+	if !testing.expect(t, ring.pending_recv != nil, "a recv should be in flight") do return
+
+	ring_cancel_recv(ring)
+	testing.expect(
+		t,
+		ring.pending_recv == nil,
+		"the cancelled recv's callback should have run before the hand-off",
+	)
+
+	payload := [?]u8{1, 2, 3, 4, 5, 6, 7, 8}
+	_, send_err := net.send_tcp(peer, payload[:])
+	testing.expectf(t, send_err == nil, "Send failed: %v", send_err)
+	for _ in 0 ..< 5 do nbio.tick(TICK_IDLE_TIMEOUT)
+
+	testing.expect(
+		t,
+		ring.pending_recv == nil && ring.recv_write_pos == 0,
+		"a ring handed off with a recv in flight should take no bytes afterwards",
+	)
+	for b in ring.recv_buffer[:len(payload)] {
+		if !testing.expect(t, b == 0, "recv_buffer was written after the hand-off") do break
+	}
 }

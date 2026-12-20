@@ -512,6 +512,20 @@ sim_ring_post_recv :: proc(
 	return &ep.recv_op
 }
 
+sim_ring_cancel_recv :: proc(ring: ^Connection_Ring) {
+	ep := sim_endpoint_for(ring.tcp_socket)
+	if ep == nil {
+		ring.pending_recv = nil
+		return
+	}
+	ep.recv_buf = nil
+	ep.recv_op = {}
+	ep.recv_op.type = .Recv
+	ep.recv_op.canceled = true
+	ep.recv_op.recv.err = net.TCP_Recv_Error.Interrupted
+	nbio_recv_callback(&ep.recv_op, ring)
+}
+
 @(private = "file")
 sim_deliver_recv :: proc(ep: ^Sim_Endpoint) -> bool {
 	ring := ep.ring

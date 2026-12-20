@@ -14,6 +14,7 @@ import "core:time"
 
 TICK_ACTIVE_TIMEOUT :: 50 * time.Microsecond
 TICK_IDLE_TIMEOUT :: 2 * time.Millisecond
+RECV_CANCEL_TIMEOUT :: 5 * time.Second
 TICK_IDLE_THRESHOLD :: 50
 
 IO_ATTACH_RETRIES :: 50_000
@@ -1471,8 +1472,31 @@ submit_nbio_recv :: proc(ring: ^Connection_Ring) {
 	)
 }
 
+ring_cancel_recv :: proc(ring: ^Connection_Ring) {
+	if ring.pending_recv == nil do return
+	ring.recv_ended = true
+	if sim_is_socket(ring.tcp_socket) {
+		sim_ring_cancel_recv(ring)
+		return
+	}
+
+	nbio.cancel(ring.pending_recv)
+	deadline := time.tick_add(time.tick_now(), RECV_CANCEL_TIMEOUT)
+	for ring.pending_recv != nil {
+		if time.tick_diff(time.tick_now(), deadline) <= 0 {
+			panic(
+				"cancelled recv did not complete, its buffer is still in use",
+			)
+		}
+		if err := nbio.tick(TICK_IDLE_TIMEOUT); err != nil {
+			panic("nbio tick failed while waiting for a cancelled recv")
+		}
+	}
+}
+
 nbio_recv_callback :: proc(op: ^nbio.Operation, ring: ^Connection_Ring) {
 	ring.pending_recv = nil
+	if op.canceled do return
 
 	if op.recv.err != nil {
 		ring.recv_ended = true
@@ -1662,10 +1686,7 @@ nbio_io_loop :: proc(data: rawptr) {
 		}
 	}
 
-	if ring.pending_recv != nil {
-		nbio.remove(ring.pending_recv)
-		ring.pending_recv = nil
-	}
+	ring_cancel_recv(ring)
 	if pool != nil do io_release_pool_rings(pool, ring, ctx.conn_pid)
 }
 
@@ -1747,10 +1768,7 @@ io_service_parking_ring :: proc(
 		return
 	}
 	if pr.pending_recv == nil && ring_recv_unconsumed(pr) > 0 do process_recv_buffer(pr)
-	if pr.pending_recv != nil {
-		nbio.remove(pr.pending_recv)
-		pr.pending_recv = nil
-	}
+	ring_cancel_recv(pr)
 	sync.atomic_store_explicit(
 		&pr.state,
 		Connection_Ring_State.Buffering,
@@ -1803,10 +1821,7 @@ io_release_pool_rings :: proc(
 		pr := atomic_load_ring_ptr(&pool.rings[i])
 		if pr == nil || pr == primary do continue
 		if sync.atomic_load_explicit(&pr.io_owner, .Acquire) != u64(owner) do continue
-		if pr.pending_recv != nil {
-			nbio.remove(pr.pending_recv)
-			pr.pending_recv = nil
-		}
+		ring_cancel_recv(pr)
 		sync.atomic_store_explicit(
 			&pr.state,
 			Connection_Ring_State.Buffering,

@@ -1473,6 +1473,11 @@ submit_nbio_recv :: proc(ring: ^Connection_Ring) {
 }
 
 ring_cancel_recv :: proc(ring: ^Connection_Ring) {
+	ring_begin_cancel_recv(ring)
+	ring_await_recv_cancel(ring)
+}
+
+ring_begin_cancel_recv :: proc(ring: ^Connection_Ring) {
 	if ring.pending_recv == nil do return
 	ring.recv_ended = true
 	if sim_is_socket(ring.tcp_socket) {
@@ -1481,6 +1486,9 @@ ring_cancel_recv :: proc(ring: ^Connection_Ring) {
 	}
 
 	nbio.cancel(ring.pending_recv)
+}
+
+ring_await_recv_cancel :: proc(ring: ^Connection_Ring) {
 	deadline := time.tick_add(time.tick_now(), RECV_CANCEL_TIMEOUT)
 	for ring.pending_recv != nil {
 		if time.tick_diff(time.tick_now(), deadline) <= 0 {
@@ -1686,7 +1694,9 @@ nbio_io_loop :: proc(data: rawptr) {
 		}
 	}
 
-	ring_cancel_recv(ring)
+	ring_begin_cancel_recv(ring)
+	if pool != nil do io_begin_cancel_pool_recvs(pool, ring, ctx.conn_pid)
+	ring_await_recv_cancel(ring)
 	if pool != nil do io_release_pool_rings(pool, ring, ctx.conn_pid)
 }
 
@@ -1811,6 +1821,21 @@ io_pool_any_in_flight :: proc(
 }
 
 @(private)
+io_begin_cancel_pool_recvs :: proc(
+	pool: ^Connection_Pool,
+	primary: ^Connection_Ring,
+	owner: PID,
+) {
+	count := sync.atomic_load_explicit(&pool.ring_count, .Acquire)
+	for i: u32 = 1; i < count; i += 1 {
+		pr := atomic_load_ring_ptr(&pool.rings[i])
+		if pr == nil || pr == primary do continue
+		if sync.atomic_load_explicit(&pr.io_owner, .Acquire) != u64(owner) do continue
+		ring_begin_cancel_recv(pr)
+	}
+}
+
+@(private)
 io_release_pool_rings :: proc(
 	pool: ^Connection_Pool,
 	primary: ^Connection_Ring,
@@ -1821,7 +1846,12 @@ io_release_pool_rings :: proc(
 		pr := atomic_load_ring_ptr(&pool.rings[i])
 		if pr == nil || pr == primary do continue
 		if sync.atomic_load_explicit(&pr.io_owner, .Acquire) != u64(owner) do continue
-		ring_cancel_recv(pr)
+		ring_await_recv_cancel(pr)
+	}
+	for i: u32 = 1; i < count; i += 1 {
+		pr := atomic_load_ring_ptr(&pool.rings[i])
+		if pr == nil || pr == primary do continue
+		if sync.atomic_load_explicit(&pr.io_owner, .Acquire) != u64(owner) do continue
 		sync.atomic_store_explicit(
 			&pr.state,
 			Connection_Ring_State.Buffering,

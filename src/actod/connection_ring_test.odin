@@ -2410,48 +2410,44 @@ test_ring_takes_no_bytes_after_its_in_flight_recv_is_cancelled :: proc(
 	if !testing.expectf(t, loop_err == nil, "No event loop: %v", loop_err) do return
 	defer nbio.release_thread_event_loop()
 
-	listener, listen_err := net.listen_tcp(
-		{address = net.IP4_Loopback, port = 0},
-	)
-	if !testing.expectf(t, listen_err == nil, "Listen failed: %v", listen_err) do return
-	defer net.close(listener)
-	endpoint, _ := net.bound_endpoint(listener)
-	client, dial_err := net.dial_tcp(endpoint)
-	if !testing.expectf(t, dial_err == nil, "Dial failed: %v", dial_err) do return
-	defer net.close(client)
-	peer, _, accept_err := net.accept_tcp(listener)
-	if !testing.expectf(t, accept_err == nil, "Accept failed: %v", accept_err) do return
-	defer net.close(peer)
-	associate_err := nbio.associate_socket(client)
-	if !testing.expectf(t, associate_err == nil, "Associate failed: %v", associate_err) do return
-
 	ring := make_test_ring(4, 4096)
 	defer destroy_connection_ring(ring)
-	ring.tcp_socket = client
+	client, peer, connected := connect_ring_socket(t, ring)
+	if !connected do return
+	defer net.close(client)
+	defer net.close(peer)
 
 	submit_nbio_recv(ring)
 	if !testing.expect(t, ring.pending_recv != nil, "a recv should be in flight") do return
 
 	ring_cancel_recv(ring)
+	expect_ring_takes_no_bytes(t, ring, client, peer, "cancelled")
+}
+
+@(test)
+test_ring_posts_no_recv_after_its_recv_is_cancelled :: proc(t: ^testing.T) {
+	loop_err := nbio.acquire_thread_event_loop()
+	if !testing.expectf(t, loop_err == nil, "No event loop: %v", loop_err) do return
+	defer nbio.release_thread_event_loop()
+
+	ring := make_test_ring(4, 4096)
+	defer destroy_connection_ring(ring)
+	client, peer, connected := connect_ring_socket(t, ring)
+	if !connected do return
+	defer net.close(client)
+	defer net.close(peer)
+
+	submit_nbio_recv(ring)
+	ring_cancel_recv(ring)
+	submit_nbio_recv(ring)
+
+	posted := ring.pending_recv != nil
+	ring_cancel_recv(ring)
 	testing.expect(
 		t,
-		ring.pending_recv == nil,
-		"the cancelled recv's callback should have run before the hand-off",
+		!posted,
+		"A ring whose recv was cancelled should post no further recv",
 	)
-
-	payload := [?]u8{1, 2, 3, 4, 5, 6, 7, 8}
-	_, send_err := net.send_tcp(peer, payload[:])
-	testing.expectf(t, send_err == nil, "Send failed: %v", send_err)
-	for _ in 0 ..< 5 do nbio.tick(TICK_IDLE_TIMEOUT)
-
-	testing.expect(
-		t,
-		ring.pending_recv == nil && ring.recv_write_pos == 0,
-		"a ring handed off with a recv in flight should take no bytes afterwards",
-	)
-	for b in ring.recv_buffer[:len(payload)] {
-		if !testing.expect(t, b == 0, "recv_buffer was written after the hand-off") do break
-	}
 }
 
 connect_ring_socket :: proc(
@@ -2500,6 +2496,7 @@ connect_ring_socket :: proc(
 expect_ring_takes_no_bytes :: proc(
 	t: ^testing.T,
 	ring: ^Connection_Ring,
+	client: net.TCP_Socket,
 	peer: net.TCP_Socket,
 	what: string,
 ) {
@@ -2512,7 +2509,24 @@ expect_ring_takes_no_bytes :: proc(
 	payload := [?]u8{1, 2, 3, 4, 5, 6, 7, 8}
 	_, send_err := net.send_tcp(peer, payload[:])
 	testing.expectf(t, send_err == nil, "Send failed: %v", send_err)
-	for _ in 0 ..< 5 do nbio.tick(TICK_IDLE_TIMEOUT)
+
+	blocking_err := net.set_blocking(client, true)
+	if !testing.expectf(t, blocking_err == nil, "set_blocking failed: %v", blocking_err) do return
+	timeout_err := net.set_option(
+		client,
+		.Receive_Timeout,
+		RECV_CANCEL_TIMEOUT,
+	)
+	if !testing.expectf(t, timeout_err == nil, "set_option failed: %v", timeout_err) do return
+	received: [len(payload)]u8
+	got: int
+	for got < len(payload) {
+		n, recv_err := net.recv_tcp(client, received[got:])
+		if !testing.expectf(t, recv_err == nil && n > 0, "%s: the client never received the peer's bytes: %v", what, recv_err) do return
+		got += n
+	}
+	tick_err := nbio.tick(TICK_IDLE_TIMEOUT)
+	testing.expectf(t, tick_err == nil, "%s: tick failed: %v", what, tick_err)
 
 	testing.expectf(
 		t,
@@ -2552,7 +2566,7 @@ test_parked_ring_takes_no_bytes_with_a_recv_in_flight :: proc(t: ^testing.T) {
 		sync.atomic_load(&ring.park_state) == .Park_Acked,
 		"the ring should be acked as parked",
 	)
-	expect_ring_takes_no_bytes(t, ring, peer, "parked")
+	expect_ring_takes_no_bytes(t, ring, client, peer, "parked")
 }
 
 @(test)
@@ -2607,6 +2621,18 @@ test_exiting_io_loop_hands_off_rings_with_recvs_in_flight :: proc(
 		sync.atomic_load(&owned.io_owner) == 0,
 		"the owned ring should be released",
 	)
-	expect_ring_takes_no_bytes(t, primary, primary_peer, "exited primary")
-	expect_ring_takes_no_bytes(t, owned, owned_peer, "released pool ring")
+	expect_ring_takes_no_bytes(
+		t,
+		primary,
+		primary_client,
+		primary_peer,
+		"exited primary",
+	)
+	expect_ring_takes_no_bytes(
+		t,
+		owned,
+		owned_client,
+		owned_peer,
+		"released pool ring",
+	)
 }

@@ -1480,11 +1480,6 @@ ring_cancel_recv :: proc(ring: ^Connection_Ring) {
 ring_begin_cancel_recv :: proc(ring: ^Connection_Ring) {
 	if ring.pending_recv == nil do return
 	ring.recv_ended = true
-	if sim_is_socket(ring.tcp_socket) {
-		sim_ring_cancel_recv(ring)
-		return
-	}
-
 	nbio.cancel(ring.pending_recv)
 }
 

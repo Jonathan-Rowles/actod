@@ -283,6 +283,7 @@ send_user_backpressure_loop :: proc(
 		}
 
 		if stalled || mono_since(loop_start) > SEND_MAX_BLOCK_TIMEOUT {
+			capacity := target.mailbox.w_mask + 1
 			release_undelivered(target, msg, msg_ready)
 			reclaim_unpin()
 			if receiver_drained && !stalled {
@@ -291,7 +292,7 @@ send_user_backpressure_loop :: proc(
 					tid,
 					actor_origin(to),
 					SEND_MAX_BLOCK_TIMEOUT,
-					target.mailbox.w_mask + 1,
+					capacity,
 					location = loc,
 				)
 			} else {
@@ -300,7 +301,7 @@ send_user_backpressure_loop :: proc(
 					tid,
 					actor_origin(to),
 					SEND_STALL_TIMEOUT if stalled else SEND_MAX_BLOCK_TIMEOUT,
-					target.mailbox.w_mask + 1,
+					capacity,
 					location = loc,
 				)
 			}

@@ -574,6 +574,11 @@ ALL_TESTS :: []Test_Entry {
 		worker_count = 2,
 	},
 	{
+		name = "test_slab_release_purges_all_the_arena_handed_out",
+		test_proc = test_slab_release_purges_all_the_arena_handed_out,
+		worker_count = 2,
+	},
+	{
 		name = "test_mailbox_overflow_preserves_send_order",
 		test_proc = test_mailbox_overflow_preserves_send_order,
 		worker_count = 2,

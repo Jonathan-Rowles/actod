@@ -454,8 +454,9 @@ actor_arena_release :: proc(arena: ^Actor_Arena, slot_ref: ^u32) {
 		return
 	}
 
-	touched := uint(size_of(vmem.Memory_Block))
-	if arena.primary.curr_block != nil do touched += arena.primary.curr_block.used
+	touched :=
+		uint(size_of(vmem.Memory_Block)) +
+		vmem.arena_total_used(&arena.primary)
 
 	vmem.arena_free_all(&arena.primary)
 	arena^ = {}

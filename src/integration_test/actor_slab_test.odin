@@ -297,3 +297,90 @@ test_slab_neighbours_survive_arena_exhaustion :: proc(t: ^testing.T) {
 		_ = actod.terminate_actor(pid)
 	}
 }
+
+SLAB_PURGE_WARM_ACTORS :: 100
+SLAB_PURGE_BLOCK :: 40 * 1024
+
+slab_purge_block_end: uintptr
+
+Slab_Filler :: struct {}
+
+slab_filler_behaviour := actod.Actor_Behaviour(Slab_Filler) {
+	handle_message = proc(data: ^Slab_Filler, from: actod.PID, msg: any) {
+		if _, ok := msg.(u64); !ok do return
+		block, err := mem.alloc_bytes(SLAB_PURGE_BLOCK)
+		if err != nil do return
+		sync.atomic_store(
+			&slab_purge_block_end,
+			uintptr(raw_data(block)) + uintptr(len(block)),
+		)
+	},
+}
+
+slab_purge_block_taken :: proc(state: rawptr) -> bool {
+	return sync.atomic_load(&slab_purge_block_end) != 0
+}
+
+test_slab_release_purges_all_the_arena_handed_out :: proc(t: ^testing.T) {
+	reset_test_state()
+
+	if !actod.NODE.actor_slab.enabled {
+		return
+	}
+
+	baseline := slab_in_use()
+	warm: [SLAB_PURGE_WARM_ACTORS]actod.PID
+	for &pid in warm {
+		spawned: bool
+		pid, spawned = actod.spawn(
+			"slab-purge-warm",
+			Slab_Probe{},
+			slab_probe_behaviour,
+		)
+		expect(t, spawned, "a warm actor failed to spawn")
+		if !spawned do return
+	}
+	for pid in warm do _ = actod.terminate_actor(pid)
+	if !expect(t, wait_for_slab_in_use(baseline), "the warm slots never came back") do return
+
+	sync.atomic_store(&slab_purge_block_end, 0)
+	filler, spawned := actod.spawn(
+		"slab-filler",
+		Slab_Filler{},
+		slab_filler_behaviour,
+	)
+	expect(t, spawned, "the filler failed to spawn")
+	if !spawned do return
+
+	actor, found := actod.get_actor_from_pointer(
+		actod.get(&actod.NODE.actor_registry, filler),
+		true,
+	)
+	if !expect(t, found && actor.arena_slot != 0, "the filler holds no slab slot") do return
+	index := actor.arena_slot - 1
+	slot := actod.slot_slab_slot(&actod.NODE.actor_slab, index)
+
+	expect(
+		t,
+		actod.send_message(filler, u64(1)) == .OK,
+		"the filler trigger send failed",
+	)
+	if !expect(t, poll_until(slab_purge_block_taken, nil, 2 * time.Second), "the filler never allocated") do return
+
+	start := uintptr(raw_data(slot))
+	end := sync.atomic_load(&slab_purge_block_end)
+	if !expect(t, end > start && end <= start + uintptr(len(slot)), "the block did not come from the slot") do return
+
+	_ = actod.terminate_actor(filler)
+	if !expect(t, wait_for_slab_in_use(baseline), "the filler slot never came back") do return
+
+	purged := uint(sync.atomic_load(&actod.NODE.actor_slab.slot_purged[index]))
+	expectf(
+		t,
+		purged >= uint(end - start) && purged <= uint(len(slot)),
+		"the actor's arena handed out %d B of its %d B slot and the release purged %d B",
+		end - start,
+		len(slot),
+		purged,
+	)
+}

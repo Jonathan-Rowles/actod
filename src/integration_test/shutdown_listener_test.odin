@@ -5,8 +5,6 @@ import "core:sync"
 import "core:testing"
 import "core:time"
 
-SHUTDOWN_LISTENER_PORT :: 17620
-
 shutdown_listener_watcher_stopped: bool
 shutdown_listener_stopped_before_watcher: bool
 
@@ -41,7 +39,7 @@ test_shutdown_stops_the_listener_before_user_actors :: proc(t: ^testing.T) {
 		t,
 		poll_until(listener_running, nil, 5 * time.Second),
 		"the node's listener is running on port %d before shutdown",
-		SHUTDOWN_LISTENER_PORT,
+		test_base_port,
 	) {
 		return
 	}

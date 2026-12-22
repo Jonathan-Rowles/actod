@@ -6,7 +6,6 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 
-START_LISTENING_STOP_PORT :: 17610
 START_LISTENING_STOP_ROUNDS :: 40
 
 restart_node_without_a_port :: proc() {
@@ -35,11 +34,12 @@ test_a_listener_stopped_right_after_start_listening_ends :: proc(
 	t: ^testing.T,
 ) {
 	actod.shutdown_node()
+	port := test_port_range()
 	for round in 0 ..< START_LISTENING_STOP_ROUNDS {
 		restart_node_without_a_port()
 		if !expectf(
 			t,
-			actod.start_listening(START_LISTENING_STOP_PORT),
+			actod.start_listening(port),
 			"round %d: start_listening",
 			round,
 		) {

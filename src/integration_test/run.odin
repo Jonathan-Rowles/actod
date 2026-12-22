@@ -22,7 +22,6 @@ running_test_binary :: proc() -> string {
 Test_Entry :: struct {
 	name:                  string,
 	test_proc:             proc(t: ^testing.T),
-	port:                  int,
 	node_name:             string,
 	is_networked:          bool,
 	worker_count:          int,
@@ -871,11 +870,10 @@ ALL_TESTS :: []Test_Entry {
 		test_proc = test_restart_limit_window_reset,
 	},
 
-	// Distributed tests - each gets a unique base port range for parallel execution
+	// Distributed tests
 	{
 		name = "test_distributed_wrong_password_rejected",
 		test_proc = test_distributed_wrong_password_rejected,
-		port = 17240,
 		node_name = "TestNode1",
 		is_networked = true,
 		expects_error_logs = true,
@@ -883,42 +881,36 @@ ALL_TESTS :: []Test_Entry {
 	{
 		name = "test_distributed_network_message_routing",
 		test_proc = test_distributed_network_message_routing,
-		port = 17010,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_distributed_concurrent_network_messages",
 		test_proc = test_distributed_concurrent_network_messages,
-		port = 17020,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_connection_reconnection",
 		test_proc = test_connection_reconnection,
-		port = 17040,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_lifecycle_broadcast",
 		test_proc = test_lifecycle_broadcast,
-		port = 17050,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_registry_exchange",
 		test_proc = test_registry_exchange,
-		port = 17060,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_encrypted_distributed_burst",
 		test_proc = test_encrypted_distributed_burst,
-		port = 17190,
 		node_name = "TestNode1",
 		is_networked = true,
 		enable_encryption = true,
@@ -926,14 +918,12 @@ ALL_TESTS :: []Test_Entry {
 	{
 		name = "test_pool_peer_ring_reports_its_close_once",
 		test_proc = test_pool_peer_ring_reports_its_close_once,
-		port = 17550,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_encryption_mismatch_rejected",
 		test_proc = test_encryption_mismatch_rejected,
-		port = 17210,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
@@ -941,56 +931,48 @@ ALL_TESTS :: []Test_Entry {
 	{
 		name = "test_remote_one_for_one_restart",
 		test_proc = test_remote_one_for_one_restart,
-		port = 17090,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_remote_rest_for_one_restart",
 		test_proc = test_remote_rest_for_one_restart,
-		port = 17110,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_remote_declared_child_restart",
 		test_proc = test_remote_declared_child_restart,
-		port = 17250,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_remote_child_of_the_node_restarts",
 		test_proc = test_remote_child_of_the_node_restarts,
-		port = 17260,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_peer_cannot_send_local_only_message_types",
 		test_proc = test_peer_cannot_send_local_only_message_types,
-		port = 17470,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_local_only_frames_refused_by_the_inbound_filter_still_log_a_warning",
 		test_proc = test_local_only_frames_refused_by_the_inbound_filter_still_log_a_warning,
-		port = 17540,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_peer_cannot_address_system_control_messages",
 		test_proc = test_peer_cannot_address_system_control_messages,
-		port = 17530,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_remote_spawn_invalid_func_name",
 		test_proc = test_remote_spawn_invalid_func_name,
-		port = 17130,
 		node_name = "TestNode1",
 		is_networked = true,
 		expects_error_logs = true,
@@ -998,7 +980,6 @@ ALL_TESTS :: []Test_Entry {
 	{
 		name = "test_remote_spawn_timeout",
 		test_proc = test_remote_spawn_timeout,
-		port = 17140,
 		node_name = "TestNode1",
 		is_networked = true,
 		expects_error_logs = true,
@@ -1007,63 +988,54 @@ ALL_TESTS :: []Test_Entry {
 	{
 		name = "test_mesh_discovery",
 		test_proc = test_mesh_discovery,
-		port = 17150,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_distributed_pubsub_broadcast",
 		test_proc = test_distributed_pubsub_broadcast,
-		port = 17160,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_distributed_union_messages",
 		test_proc = test_distributed_union_messages,
-		port = 17170,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_distributed_byte_slice_messages",
 		test_proc = test_distributed_byte_slice_messages,
-		port = 17180,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_remote_spawn_parent_link",
 		test_proc = test_remote_spawn_parent_link,
-		port = 17190,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_pubsub_subscribe_before_connect",
 		test_proc = test_pubsub_subscribe_before_connect,
-		port = 17200,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_frame_tap_duplicate_actor_stopped",
 		test_proc = test_frame_tap_duplicate_actor_stopped,
-		port = 17210,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_frame_tap_drops_outbound_user_message",
 		test_proc = test_frame_tap_drops_outbound_user_message,
-		port = 17230,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
 	{
 		name = "test_frame_tap_partition_heals",
 		test_proc = test_frame_tap_partition_heals,
-		port = 17220,
 		node_name = "TestNode1",
 		is_networked = true,
 	},
@@ -1207,7 +1179,6 @@ ALL_TESTS :: []Test_Entry {
 	{
 		name = "test_shutdown_stops_the_listener_before_user_actors",
 		test_proc = test_shutdown_stops_the_listener_before_user_actors,
-		port = SHUTDOWN_LISTENER_PORT,
 		is_networked = true,
 	},
 
@@ -1248,7 +1219,7 @@ run_single_test :: proc(test_name: string) -> bool {
 		"ACTOD_TEST_SUBPROCESS",
 		context.temp_allocator,
 	)
-	for entry in ALL_TESTS {
+	for entry, index in ALL_TESTS {
 		if entry.name == test_name {
 			if entry.expected_stderr != "" && !in_subprocess {
 				result: Test_Result
@@ -1257,7 +1228,7 @@ run_single_test :: proc(test_name: string) -> bool {
 				)
 				return result.success
 			}
-			return run_test_entry(entry)
+			return run_test_entry(entry, index)
 		}
 	}
 
@@ -1284,18 +1255,19 @@ test_worker_weight :: proc(entry: Test_Entry) -> int {
 	return threads_act.get_cpu_count() if resolved == 0 else resolved
 }
 
-run_test_entry :: proc(entry: Test_Entry) -> bool {
+run_test_entry :: proc(entry: Test_Entry, index: int) -> bool {
 	if entry.expected_stderr != "" {
 		entry.test_proc(&testing.T{})
 		return false
 	}
 
-	port :=
-		entry.port if entry.port != 0 else (8080 if entry.is_networked else 0)
+	current_test_index = index
+	port := 0
 	node_name := entry.node_name if entry.node_name != "" else entry.name
 
 	if entry.is_networked {
-		test_base_port = port
+		test_base_port = test_port_range()
+		port = test_base_port
 		shared.check_port_available(port)
 	}
 
@@ -1419,6 +1391,11 @@ run_test_in_subprocess :: proc(entry: Test_Entry) -> Test_Result {
 			[]string {
 				fmt.tprintf("ACTOD_TEST_RUN=%s", test_name),
 				"ACTOD_TEST_SUBPROCESS=1",
+				fmt.tprintf(
+					"%s=%d",
+					SUITE_PORT_BLOCK_ENV,
+					claimed_port_block(),
+				),
 			},
 		),
 		stdout  = os.stdout,
@@ -1545,6 +1522,8 @@ run_tests_parallel :: proc(t: ^testing.T) {
 		}
 		delete(threads)
 	}
+
+	suite_port_block = claim_port_block()
 
 	worker_budget := max(threads_act.get_cpu_count(), 2)
 	fmt.printf(

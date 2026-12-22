@@ -4,19 +4,21 @@ package shared
 import "core:fmt"
 import "core:os"
 
-kill_port_holder :: proc(port: int) {
-	kill_desc := os.Process_Desc {
+print_port_holder :: proc(port: int) {
+	query_desc := os.Process_Desc {
 		command = []string {
 			"powershell",
 			"-Command",
 			fmt.tprintf(
-				"Get-NetTCPConnection -LocalPort %d -ErrorAction SilentlyContinue | ForEach-Object {{ Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }}",
+				"Get-NetTCPConnection -LocalPort %d -ErrorAction SilentlyContinue | Select-Object LocalPort, State, OwningProcess",
 				port,
 			),
 		},
+		stdout  = os.stderr,
+		stderr  = os.stderr,
 	}
-	kill_proc, kill_err := os.process_start(kill_desc)
-	if kill_err == nil {
-		_, _ = os.process_wait(kill_proc)
+	query_proc, query_err := os.process_start(query_desc)
+	if query_err == nil {
+		_, _ = os.process_wait(query_proc)
 	}
 }

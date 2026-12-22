@@ -5,7 +5,6 @@ import "core:fmt"
 import "core:mem"
 import "core:net"
 import "core:strings"
-import "core:time"
 
 @(init)
 register_shared_messages :: proc "contextless" () {
@@ -192,31 +191,23 @@ bytes_checksum :: proc(data: []u8) -> u32 {
 	return h
 }
 
-check_port_available :: proc(port: int) {
-	addr := net.Endpoint {
-		address = net.IP4_Loopback,
-		port    = port,
-	}
+listen_on_loopback :: proc(port: int) -> (net.TCP_Socket, net.Network_Error) {
+	return net.listen_tcp(
+		net.Endpoint{address = net.IP4_Loopback, port = port},
+	)
+}
 
-	sock, err := net.listen_tcp(addr)
+check_port_available :: proc(port: int) {
+	sock, err := listen_on_loopback(port)
 	if err == nil {
 		net.close(sock)
 		return
 	}
 
-	kill_port_holder(port)
-
-	time.sleep(100 * time.Millisecond)
-
-	retry_sock, retry_err := net.listen_tcp(addr)
-	if retry_err != nil {
-		panic(
-			fmt.tprintf(
-				"Port %d is still in use after fuser -k! Run: sudo lsof -ti:%d | xargs -r kill",
-				port,
-				port,
-			),
-		)
-	}
-	net.close(retry_sock)
+	print_port_holder(port)
+	fmt.panicf(
+		"Port %d is busy (%v). Its holder is listed above if this system could name it",
+		port,
+		err,
+	)
 }

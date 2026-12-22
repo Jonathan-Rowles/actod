@@ -2,6 +2,7 @@ package integration
 
 import "../actod"
 import "core:mem"
+import vmem "core:mem/virtual"
 import "core:sync"
 import "core:testing"
 import "core:time"
@@ -92,7 +93,10 @@ close_and_reconnect :: proc(
 }
 
 connection_arena_used :: proc(actor: ^actod.Actor) -> uint {
-	return actor.arena.primary.total_used + actor.arena.overflow.total_used
+	return(
+		vmem.arena_total_used(&actor.arena.primary) +
+		vmem.arena_total_used(&actor.arena.overflow) \
+	)
 }
 
 RECONNECT_ARENA_ROUNDS :: 20

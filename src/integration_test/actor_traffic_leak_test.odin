@@ -1,6 +1,7 @@
 package integration
 
 import "../actod"
+import vmem "core:mem/virtual"
 import "core:sync"
 import "core:testing"
 import "core:time"
@@ -91,7 +92,10 @@ arena_bytes_outside_message_pool :: proc(pid: actod.PID) -> int {
 		true,
 	)
 	if !ok do return 0
-	arena_used := int(a.arena.primary.total_used + a.arena.overflow.total_used)
+	arena_used := int(
+		vmem.arena_total_used(&a.arena.primary) +
+		vmem.arena_total_used(&a.arena.overflow),
+	)
 	pool_pages := sync.atomic_load(&a.pool.allocated_count)
 	return arena_used - pool_pages * a.pool.page_size
 }

@@ -148,12 +148,12 @@ test_actor_arena_free_all_resets_both_tiers :: proc(t: ^testing.T) {
 
 	testing.expect(
 		t,
-		arena.primary.total_used == 0,
+		vmem.arena_total_used(&arena.primary) == 0,
 		"free_all should reset the slot",
 	)
 	testing.expect(
 		t,
-		arena.overflow.total_used == 0,
+		vmem.arena_total_used(&arena.overflow) == 0,
 		"free_all should reset the spill arena",
 	)
 

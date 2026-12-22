@@ -164,6 +164,7 @@ Restart_Info :: struct {
 	first_restart:        time.Time,
 	last_restart:         time.Time,
 	spawn_func:           SPAWN,
+	name:                 string,
 	spawn_func_name_hash: u64,
 	node_id:              Node_ID,
 }
@@ -1156,7 +1157,7 @@ send_from_payload_under_pin :: #force_inline proc(
 	if !ok do return .ACTOR_NOT_FOUND
 
 	current_state := sync.atomic_load(&actor.state)
-	if current_state != .RUNNING && current_state != .IDLE do return .ACTOR_NOT_FOUND
+	if current_state != .RUNNING && current_state != .IDLE && current_state != .INIT do return .ACTOR_NOT_FOUND
 
 	when ODIN_TEST {if payload_send_looked_up_hook != nil do payload_send_looked_up_hook(to_pid)}
 

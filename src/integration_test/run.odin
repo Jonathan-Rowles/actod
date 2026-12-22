@@ -686,6 +686,10 @@ ALL_TESTS :: []Test_Entry {
 		expects_error_logs = true,
 	},
 	{
+		name = "test_network_payload_reaches_an_actor_still_in_init",
+		test_proc = test_network_payload_reaches_an_actor_still_in_init,
+	},
+	{
 		name = "test_remove_child_then_restart_all",
 		test_proc = test_remove_child_then_restart_all,
 	},

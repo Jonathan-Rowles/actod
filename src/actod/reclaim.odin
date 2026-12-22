@@ -139,8 +139,14 @@ reclaim_retire :: proc(actor_ptr: rawptr) {
 	sync.mutex_unlock(&NODE.reclaim.retire_mutex)
 }
 
-reclaim_scan :: proc() {
-	if !sync.mutex_try_lock(&NODE.reclaim.scan_lock) do return
+reclaim_retire_and_scan :: proc(actor_ptr: rawptr) {
+	reclaim_retire(actor_ptr)
+	all_freed := reclaim_scan()
+	if !all_freed && current_worker == nil do wake_worker_to_rescan()
+}
+
+reclaim_scan :: proc() -> (all_freed: bool) {
+	if !sync.mutex_try_lock(&NODE.reclaim.scan_lock) do return false
 	defer sync.mutex_unlock(&NODE.reclaim.scan_lock)
 
 	sync.atomic_add(&NODE.reclaim.epoch, 1)
@@ -180,6 +186,7 @@ reclaim_scan :: proc() {
 	}
 
 	resize(&NODE.reclaim.retire_list, keep)
+	return keep == 0
 }
 
 reclaim_retired_count :: proc() -> int {

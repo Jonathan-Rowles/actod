@@ -1082,6 +1082,15 @@ ALL_TESTS :: []Test_Entry {
 		expects_error_logs = true,
 	},
 	{
+		name = "test_an_idle_node_frees_a_terminated_actor_once_its_last_pin_drops",
+		test_proc = test_an_idle_node_frees_a_terminated_actor_once_its_last_pin_drops,
+	},
+	{
+		name = "test_an_idle_node_frees_a_failed_spawn_once_its_last_pin_drops",
+		test_proc = test_an_idle_node_frees_a_failed_spawn_once_its_last_pin_drops,
+		expects_error_logs = true,
+	},
+	{
 		name = "test_clear_terminated_stats_drops_the_terminated_actor_from_the_next_snapshot",
 		test_proc = test_clear_terminated_stats_drops_the_terminated_actor_from_the_next_snapshot,
 	},

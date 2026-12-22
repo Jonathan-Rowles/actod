@@ -7,8 +7,10 @@ import "core:log"
 import "core:mem"
 import "core:sync"
 import "core:thread"
+import "core:time"
 
 WORKER_SPIN_TRIES :: 128
+RECLAIM_RESCAN_INTERVAL :: 10 * time.Millisecond
 
 Pooled_Actor_Handle :: struct #align (CACHE_LINE_SIZE) {
 	co:               ^coro.Coro,
@@ -342,19 +344,32 @@ worker_loop :: proc(worker: ^Worker) {
 
 		if worker.runnext != nil do continue
 
-		reclaim_scan()
+		all_retired_freed := reclaim_scan()
 
 		if !staging_flush_before_park() do continue
 
 		sync.atomic_store_explicit(&worker.parked, true, .Relaxed)
 		sync.atomic_thread_fence(.Seq_Cst)
 		if worker.runnext == nil && ready_is_empty(worker) {
-			sync.atomic_sema_wait(&worker.wake_sema)
+			if all_retired_freed {
+				sync.atomic_sema_wait(&worker.wake_sema)
+			} else {
+				_ = sync.atomic_sema_wait_with_timeout(
+					&worker.wake_sema,
+					RECLAIM_RESCAN_INTERVAL,
+				)
+			}
 		}
 		sync.atomic_store_explicit(&worker.parked, false, .Relaxed)
 	}
 
 	_ = staging_flush_before_park()
+}
+
+@(private)
+wake_worker_to_rescan :: proc() {
+	if NODE.worker_pool.worker_count == 0 do return
+	sync.atomic_sema_post(&NODE.worker_pool.workers[0].wake_sema)
 }
 
 @(private)

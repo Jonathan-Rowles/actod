@@ -799,8 +799,7 @@ cleanup_terminated_actor :: proc(pid: PID, actor_ptr: rawptr) {
 		}
 	}
 
-	reclaim_retire(actor_ptr)
-	reclaim_scan()
+	reclaim_retire_and_scan(actor_ptr)
 
 	if pid == NODE.pid do NODE.pid = 0
 }

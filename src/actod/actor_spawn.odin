@@ -17,8 +17,7 @@ import "core:thread"
 spawn_fail :: proc(actor: ^Actor, pid: PID) {
 	if pid != 0 {
 		remove(&NODE.actor_registry, pid)
-		reclaim_retire(actor)
-		reclaim_scan()
+		reclaim_retire_and_scan(actor)
 		return
 	}
 	actor_arena_release(&actor.arena, &actor.arena_slot)

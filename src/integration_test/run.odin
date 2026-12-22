@@ -13,10 +13,11 @@ import "core:thread"
 import "core:time"
 import "network/shared"
 
-INTEGRATION_TEST_BIN ::
-	"bin/integration_test" when ODIN_OS !=
-	.Windows else "bin\\integration_test.exe"
-
+running_test_binary :: proc() -> string {
+	path, err := os.get_executable_path(context.temp_allocator)
+	fmt.assertf(err == nil, "cannot find the running test binary: %v", err)
+	return path
+}
 
 Test_Entry :: struct {
 	name:                  string,
@@ -1413,7 +1414,7 @@ run_test_in_subprocess :: proc(entry: Test_Entry) -> Test_Result {
 	}
 
 	proc_desc := os.Process_Desc {
-		command = []string{INTEGRATION_TEST_BIN},
+		command = []string{running_test_binary()},
 		env     = make_test_env(
 			[]string {
 				fmt.tprintf("ACTOD_TEST_RUN=%s", test_name),

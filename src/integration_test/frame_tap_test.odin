@@ -132,7 +132,7 @@ test_frame_tap_partition_heals :: proc(t: ^testing.T) {
 	actod.frame_tap_add(Frame_Fault_Rule_partition(.In))
 
 	remote_desc := os.Process_Desc {
-		command = []string{INTEGRATION_TEST_BIN},
+		command = []string{running_test_binary()},
 		stderr  = os.stderr,
 		env     = make_test_env(
 			[]string {

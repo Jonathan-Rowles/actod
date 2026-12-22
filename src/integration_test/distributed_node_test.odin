@@ -135,7 +135,7 @@ test_distributed_wrong_password_rejected :: proc(t: ^testing.T) {
 	expect(t, ok, "Failed to spawn receiver actor")
 
 	node2_desc := os.Process_Desc {
-		command = []string{INTEGRATION_TEST_BIN},
+		command = []string{running_test_binary()},
 		stderr  = os.stderr,
 		env     = make_test_env(
 			[]string {
@@ -310,7 +310,7 @@ test_distributed_concurrent_network_messages :: proc(t: ^testing.T) {
 	expect(t, ok, "Failed to spawn receiver actor")
 
 	remote_desc := os.Process_Desc {
-		command = []string{INTEGRATION_TEST_BIN},
+		command = []string{running_test_binary()},
 		stderr  = os.stderr,
 		env     = make_test_env(
 			[]string {
@@ -353,7 +353,7 @@ test_lifecycle_broadcast :: proc(t: ^testing.T) {
 		.TCP_Custom_Protocol,
 	)
 	remote_desc := os.Process_Desc {
-		command = []string{INTEGRATION_TEST_BIN},
+		command = []string{running_test_binary()},
 		stderr  = os.stderr,
 		env     = make_test_env(
 			[]string {
@@ -405,7 +405,7 @@ test_registry_exchange :: proc(t: ^testing.T) {
 		.TCP_Custom_Protocol,
 	)
 	remote_desc := os.Process_Desc {
-		command = []string{INTEGRATION_TEST_BIN},
+		command = []string{running_test_binary()},
 		stderr  = os.stderr,
 		env     = make_test_env(
 			[]string {
@@ -826,7 +826,7 @@ start_node_role :: proc(role: ^Node_Role_Process, vars: []string) -> bool {
 	stdout_read, stdout_write, pipe_err := os.pipe()
 	if pipe_err != nil do return false
 	desc := os.Process_Desc {
-		command = []string{INTEGRATION_TEST_BIN},
+		command = []string{running_test_binary()},
 		stdout  = stdout_write,
 		stderr  = os.stderr,
 		env     = make_test_env(vars),
@@ -1743,7 +1743,7 @@ test_distributed_pubsub_broadcast :: proc(t: ^testing.T) {
 	expect(t, pub_ok, "Should spawn publisher")
 
 	remote_desc := os.Process_Desc {
-		command = []string{INTEGRATION_TEST_BIN},
+		command = []string{running_test_binary()},
 		stderr  = os.stderr,
 		env     = make_test_env(
 			[]string {
@@ -1866,7 +1866,7 @@ test_distributed_union_messages :: proc(t: ^testing.T) {
 	expect(t, ok, "Failed to spawn union receiver actor")
 
 	node2_desc := os.Process_Desc {
-		command = []string{INTEGRATION_TEST_BIN},
+		command = []string{running_test_binary()},
 		stderr  = os.stderr,
 		env     = make_test_env(
 			[]string {
@@ -1970,7 +1970,7 @@ test_distributed_byte_slice_messages :: proc(t: ^testing.T) {
 	expect(t, ok, "Failed to spawn bytes receiver actor")
 
 	node2_desc := os.Process_Desc {
-		command = []string{INTEGRATION_TEST_BIN},
+		command = []string{running_test_binary()},
 		stderr  = os.stderr,
 		env     = make_test_env(
 			[]string {
@@ -2057,7 +2057,7 @@ test_encrypted_distributed_burst :: proc(t: ^testing.T) {
 	expect(t, ok, "Failed to spawn receiver actor")
 
 	remote_desc := os.Process_Desc {
-		command = []string{INTEGRATION_TEST_BIN},
+		command = []string{running_test_binary()},
 		stderr  = os.stderr,
 		env     = make_test_env(
 			[]string {
@@ -2128,7 +2128,7 @@ test_encryption_mismatch_rejected :: proc(t: ^testing.T) {
 	expect(t, ok, "Failed to spawn receiver actor")
 
 	remote_desc := os.Process_Desc {
-		command = []string{INTEGRATION_TEST_BIN},
+		command = []string{running_test_binary()},
 		stderr  = os.stderr,
 		env     = make_test_env(
 			[]string {
@@ -2315,7 +2315,7 @@ test_pubsub_subscribe_before_connect :: proc(t: ^testing.T) {
 	)
 
 	remote_desc := os.Process_Desc {
-		command = []string{INTEGRATION_TEST_BIN},
+		command = []string{running_test_binary()},
 		stderr  = os.stderr,
 		env     = make_test_env(
 			[]string {

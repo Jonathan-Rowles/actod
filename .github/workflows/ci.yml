@@ -9,6 +9,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  ODIN_COMMIT: 058a4aa25576cb8c277254c19ed45d9d4ea79ef9
+
 jobs:
   test:
     strategy:
@@ -30,10 +33,7 @@ jobs:
         run: choco install nasm -y --no-progress; echo "C:\Program Files\NASM" >> $env:GITHUB_PATH
 
       - name: Setup Odin
-        uses: laytan/setup-odin@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          release: dev-2026-12
+        uses: ./.github/actions/setup-odin
 
       - name: Print environment
         shell: bash
@@ -62,10 +62,7 @@ jobs:
         run: curl -sfLO https://www.nasm.us/pub/nasm/releasebuilds/3.01/nasm-3.01.tar.xz && echo "b7324cbe86e767b65f26f467ed8b12ad80e124e3ccb89076855c98e43a9eddd4  nasm-3.01.tar.xz" | sha256sum -c - && tar xJf nasm-3.01.tar.xz && cd nasm-3.01 && ./configure -q && make -j"$(nproc)" nasm && sudo install nasm /usr/local/bin/nasm
 
       - name: Setup Odin
-        uses: laytan/setup-odin@v2
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          release: dev-2026-12
+        uses: ./.github/actions/setup-odin
 
       - name: VOPR sweep (time-seeded; on failure, replay the printed seed and commit it to VOPR_REGRESSION_SEEDS)
         run: make vopr VOPR_COUNT=500

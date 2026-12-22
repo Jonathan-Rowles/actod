@@ -1,0 +1,48 @@
+name: Setup Odin
+description: Builds Odin at ODIN_COMMIT, or restores it from the cache, and puts it on PATH
+
+runs:
+  using: composite
+  steps:
+    - name: Name the runner image
+      id: image
+      shell: bash
+      run: echo "name=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+
+    - name: Restore Odin
+      id: odin
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/odin
+        key: odin-${{ env.ODIN_COMMIT }}-${{ steps.image.outputs.name }}
+
+    - name: Fetch Odin
+      if: steps.odin.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GIT_LFS_SKIP_SMUDGE: 1
+      run: |
+        git init -q "$RUNNER_TEMP/odin"
+        git -C "$RUNNER_TEMP/odin" fetch -q --depth 1 https://github.com/odin-lang/Odin "$ODIN_COMMIT"
+        git -C "$RUNNER_TEMP/odin" checkout -q FETCH_HEAD
+
+    - name: Install LLVM (Linux)
+      if: runner.os == 'Linux' && steps.odin.outputs.cache-hit != 'true'
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y --no-install-recommends llvm-22-dev
+
+    - name: Build Odin
+      if: runner.os != 'Windows' && steps.odin.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: ${{ runner.temp }}/odin
+      run: ./build_odin.sh release
+
+    - name: Build Odin (Windows)
+      if: runner.os == 'Windows' && steps.odin.outputs.cache-hit != 'true'
+      shell: cmd
+      working-directory: ${{ runner.temp }}/odin
+      run: build.bat release
+
+    - name: Put Odin on PATH
+      shell: bash
+      run: echo "$RUNNER_TEMP/odin" >> "$GITHUB_PATH"

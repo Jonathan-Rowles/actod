@@ -3,17 +3,12 @@ package threads_act
 
 import "base:intrinsics"
 import "base:runtime"
-import "core:sync"
 import win32 "core:sys/windows"
 import "core:thread"
 
 @(private)
 actor_thread_entry_win :: proc "system" (t_raw: rawptr) -> win32.DWORD {
 	t := cast(^thread.Thread)t_raw
-
-	for (.Started not_in sync.atomic_load(&t.flags)) {
-		sync.wait(&t.start_ok)
-	}
 
 	context = runtime.default_context()
 	defer if context.temp_allocator.procedure ==

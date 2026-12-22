@@ -7,9 +7,7 @@ import "core:time"
 
 BLOCKED_SENDER_SENDER_WORKER :: 1
 BLOCKED_SENDER_SENDS :: 2000
-BLOCKED_SENDER_MIN_SAMPLES :: 20
-BLOCKED_SENDER_RECEIVE_DELAY :: 50 * time.Microsecond
-BLOCKED_SENDER_SAMPLE_INTERVAL :: time.Millisecond
+BLOCKED_SENDER_REPINS :: 3
 BLOCKED_SENDER_BUDGET :: 10 * time.Second
 
 Blocked_Sender_Start :: struct {
@@ -17,17 +15,41 @@ Blocked_Sender_Start :: struct {
 }
 
 Blocked_Sender_Probe :: struct {
-	slot:     int,
-	sending:  bool,
-	finished: bool,
-	failed:   int,
+	gate:          sync.One_Shot_Event,
+	slot:          int,
+	wanted_epoch:  u64,
+	sending:       bool,
+	finished:      bool,
+	send_index:    int,
+	repinned_send: int,
+	repins:        int,
+	accepted:      int,
+	received:      int,
 }
 
 blocked_sender_probe: Blocked_Sender_Probe
 
-spin_for :: proc(d: time.Duration) {
-	start := time.tick_now()
-	for time.tick_since(start) < d {}
+blocked_sender_repinned_within_one_send :: proc(state: rawptr) -> bool {
+	probe := cast(^Blocked_Sender_Probe)state
+	slot := sync.atomic_load(&probe.slot)
+	if sync.atomic_load(&actod.NODE.reclaim.slots[slot].active_epoch) <
+	   probe.wanted_epoch {
+		return false
+	}
+
+	send := sync.atomic_load(&probe.send_index)
+	probe.repins = probe.repins + 1 if send == probe.repinned_send else 0
+	probe.repinned_send = send
+	probe.wanted_epoch = sync.atomic_add(&actod.NODE.reclaim.epoch, 1) + 1
+	return probe.repins == BLOCKED_SENDER_REPINS
+}
+
+blocked_sender_all_received :: proc(state: rawptr) -> bool {
+	probe := cast(^Blocked_Sender_Probe)state
+	return(
+		sync.atomic_load(&probe.received) ==
+		sync.atomic_load(&probe.accepted) \
+	)
 }
 
 Blocked_Sender_Receiver :: struct {}
@@ -42,7 +64,10 @@ blocked_sender_receiver_behaviour := actod.Actor_Behaviour(
 		from: actod.PID,
 		msg: any,
 	) {
-		if _, ok := msg.(u64); ok do spin_for(BLOCKED_SENDER_RECEIVE_DELAY)
+		if _, ok := msg.(u64); ok {
+			sync.one_shot_event_wait(&blocked_sender_probe.gate)
+			sync.atomic_add(&blocked_sender_probe.received, 1)
+		}
 	},
 }
 
@@ -55,12 +80,12 @@ blocked_sender_behaviour := actod.Actor_Behaviour(Blocked_Sender) {
 			actod.reclaim_slot_of_this_thread(),
 		)
 		sync.atomic_store(&blocked_sender_probe.sending, true)
-		failed := 0
 		for i in 0 ..< BLOCKED_SENDER_SENDS {
-			if actod.send_message(start.to, u64(i)) != .OK do failed += 1
+			sync.atomic_store(&blocked_sender_probe.send_index, i)
+			if actod.send_message(start.to, u64(i)) == .OK {
+				sync.atomic_add(&blocked_sender_probe.accepted, 1)
+			}
 		}
-		sync.atomic_store(&blocked_sender_probe.failed, failed)
-		sync.atomic_store(&blocked_sender_probe.sending, false)
 		sync.atomic_store(&blocked_sender_probe.finished, true)
 	},
 }
@@ -94,6 +119,8 @@ test_blocked_cross_worker_sender_releases_reclaim_slot :: proc(t: ^testing.T) {
 	if !expect(t, sender_ok, "spawn the sender") do return
 	defer _ = actod.terminate_actor(sender, .SHUTDOWN)
 
+	defer sync.one_shot_event_signal(&blocked_sender_probe.gate)
+
 	if !expect(t, actod.send_message(sender, Blocked_Sender_Start{to = receiver}) == .OK, "start the sender") do return
 
 	sending_started := poll_until(
@@ -107,53 +134,57 @@ test_blocked_cross_worker_sender_releases_reclaim_slot :: proc(t: ^testing.T) {
 	slot := sync.atomic_load(&blocked_sender_probe.slot)
 	if !expectf(t, slot >= 0, "the sender's worker holds a reclaim slot, got index %d", slot) do return
 
-	samples := 0
-	held_samples := 0
-	max_lag: u64
-	previous_epoch: u64
-	sampling_start := time.tick_now()
-	for sync.atomic_load(&blocked_sender_probe.sending) {
-		if time.tick_since(sampling_start) > scaled_timeout(BLOCKED_SENDER_BUDGET) do break
-		actod.reclaim_scan()
-		slot_epoch := sync.atomic_load(
-			&actod.NODE.reclaim.slots[slot].active_epoch,
-		)
-		global_epoch := sync.atomic_load(&actod.NODE.reclaim.epoch)
-		samples += 1
-		if slot_epoch != 0 {
-			if slot_epoch == previous_epoch do held_samples += 1
-			max_lag = max(max_lag, global_epoch - slot_epoch)
-		}
-		previous_epoch = slot_epoch
-		spin_for(BLOCKED_SENDER_SAMPLE_INTERVAL)
+	blocked_sender_probe.repinned_send = sync.atomic_load(
+		&blocked_sender_probe.send_index,
+	)
+	blocked_sender_probe.wanted_epoch =
+		sync.atomic_add(&actod.NODE.reclaim.epoch, 1) + 1
+	repinned := poll_until(
+		blocked_sender_repinned_within_one_send,
+		&blocked_sender_probe,
+		BLOCKED_SENDER_BUDGET,
+		10 * time.Microsecond,
+	)
+	if !expectf(
+		t,
+		repinned,
+		"the blocked sender's worker did not release its reclaim slot and pin it again %d times within one send",
+		BLOCKED_SENDER_REPINS,
+	) {
+		return
 	}
+
+	expect(
+		t,
+		!sync.atomic_load(&blocked_sender_probe.finished),
+		"the sender finished its sends into a receiver that takes none, so it never blocked",
+	)
+	accepted_while_gated := sync.atomic_load(&blocked_sender_probe.accepted)
+	sync.one_shot_event_signal(&blocked_sender_probe.gate)
 
 	finished := poll_until(
 		atomic_flag_raised,
 		&blocked_sender_probe.finished,
 		BLOCKED_SENDER_BUDGET,
 	)
-	expect(t, finished, "the sender finished its sends")
-	expectf(
+	if !expect(t, finished, "the sender finished its sends") do return
+	expect(
 		t,
-		samples >= BLOCKED_SENDER_MIN_SAMPLES,
-		"the sender was blocked for only %d samples, wanted at least %d",
-		samples,
-		BLOCKED_SENDER_MIN_SAMPLES,
+		sync.atomic_load(&blocked_sender_probe.accepted) >
+		accepted_while_gated,
+		"no send got through once the receiver drained",
+	)
+
+	all_received := poll_until(
+		blocked_sender_all_received,
+		&blocked_sender_probe,
+		BLOCKED_SENDER_BUDGET,
 	)
 	expectf(
 		t,
-		held_samples * 2 < samples,
-		"the blocked sender's worker held one reclaim epoch for %d of %d samples, the global epoch ran up to %d ahead of it",
-		held_samples,
-		samples,
-		max_lag,
-	)
-	expectf(
-		t,
-		sync.atomic_load(&blocked_sender_probe.failed) == 0,
-		"%d of %d sends failed",
-		sync.atomic_load(&blocked_sender_probe.failed),
-		BLOCKED_SENDER_SENDS,
+		all_received,
+		"the receiver handled %d of the %d accepted sends",
+		sync.atomic_load(&blocked_sender_probe.received),
+		sync.atomic_load(&blocked_sender_probe.accepted),
 	)
 }

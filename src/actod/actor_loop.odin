@@ -199,6 +199,7 @@ run_init_handlers :: proc(actor: ^Actor, actor_ctx: ^Actor_Context) {
 
 @(private)
 run_terminate_handlers :: proc(actor: ^Actor, actor_ctx: ^Actor_Context) {
+	release_child_names(actor)
 	handler_temp_begin(actor_ctx)
 	terminate_children(actor)
 	call_terminate_handler(actor)
@@ -563,6 +564,14 @@ wake_actor :: #force_inline proc(actor: ^Actor) {
 		if actor.behaviour.on_wake != nil {
 			actor.behaviour.on_wake(actor.data)
 		}
+	}
+}
+
+@(private)
+release_child_names :: proc(actor: ^Actor) {
+	for &child in actor.children {
+		delete(child.restart.name, actor_system_allocator)
+		child.restart.name = ""
 	}
 }
 

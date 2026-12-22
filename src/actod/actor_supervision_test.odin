@@ -975,6 +975,49 @@ remote_child_group_restart_handles_the_local_signals_it_put_aside_test :: proc(
 	)
 }
 
+@(private = "file")
+panic_in_terminate :: proc(data: ^Supervisor_Data) {
+	panic("the terminate handler panics")
+}
+
+@(test)
+supervisor_whose_terminate_handler_panics_releases_its_child_names_test :: proc(
+	t: ^testing.T,
+) {
+	h: Runtime_Actor
+	defer runtime_actor_close(t, &h)
+	opened := runtime_actor_open(
+		t,
+		&h,
+		"named-child-supervisor",
+		Supervisor_Data{},
+		Actor_Behaviour(Supervisor_Data) {
+			handle_message = ignore_message,
+			terminate = panic_in_terminate,
+		},
+	)
+	if !opened do return
+
+	add_child := Add_Child {
+		existing_pid         = pack_pid(
+			Handle{idx = 95, gen = 1},
+			NODE.node_id + 1,
+		),
+		spawn_func_name_hash = 1,
+		name                 = "remote-child",
+	}
+	testing.expect_value(t, runtime_actor_queue(&h, add_child), Send_Error.OK)
+	runtime_actor_run(&h)
+
+	testing.expect_value(
+		t,
+		h.actor.termination_reason,
+		Termination_Reason.ABNORMAL,
+	)
+	if !testing.expect_value(t, len(h.actor.children), 1) do return
+	testing.expect_value(t, h.actor.children[0].restart.name, "")
+}
+
 @(test)
 adoption_into_a_parent_that_stopped_first_keeps_the_old_parent_test :: proc(
 	t: ^testing.T,

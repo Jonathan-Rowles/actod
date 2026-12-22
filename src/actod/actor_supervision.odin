@@ -1,6 +1,7 @@
 package actod
 
 import "core:log"
+import "core:strings"
 import "core:sync"
 import "core:time"
 
@@ -17,8 +18,14 @@ remove_child_from_supervisor :: proc(actor: ^Actor, child_pid: PID) {
 	child_index := find_child(actor, child_pid)
 	if child_index == -1 do return
 	sync.mutex_lock(&actor.children_lock)
-	ordered_remove(&actor.children, child_index)
+	forget_child_at(actor, child_index)
 	sync.mutex_unlock(&actor.children_lock)
+}
+
+@(private)
+forget_child_at :: proc(actor: ^Actor, child_index: int) {
+	delete(actor.children[child_index].restart.name, actor_system_allocator)
+	ordered_remove(&actor.children, child_index)
 }
 
 @(private)
@@ -176,6 +183,7 @@ handle_add_child :: proc(actor: ^Actor, msg: Add_Child) {
 					last_restart = now(),
 					spawn_func = msg.spawn_func,
 					spawn_func_name_hash = msg.spawn_func_name_hash,
+					name = strings.clone(msg.name, actor_system_allocator),
 					node_id = child_node_id,
 				},
 			},
@@ -220,6 +228,7 @@ complete_remote_child_record :: proc(
 ) {
 	if child.restart.node_id == 0 do child.restart.node_id = get_node_id(child.pid)
 	if !has_restart_source(child.restart) do child.restart.spawn_func_name_hash = msg.spawn_func_name_hash
+	if child.restart.name == "" do child.restart.name = strings.clone(msg.name, actor_system_allocator)
 }
 
 @(private)
@@ -568,7 +577,7 @@ restart_child :: proc(actor: ^Actor, old_pid: PID) {
 
 		new_pid, ok = spawn_remote_impl(
 			spawn_func_name,
-			get_actor_name(old_pid),
+			restart_info.name,
 			node_name,
 			actor.pid,
 			SPAWN_REMOTE_TIMEOUT,
@@ -651,7 +660,7 @@ take_restarted_pid :: proc(
 	sync.mutex_lock(&actor.children_lock)
 	defer sync.mutex_unlock(&actor.children_lock)
 
-	if registered_index != -1 do ordered_remove(&actor.children, registered_index)
+	if registered_index != -1 do forget_child_at(actor, registered_index)
 
 	child_index := find_child(actor, old_pid)
 	actor.children[child_index].pid = new_pid

@@ -6,6 +6,7 @@ import "core:fmt"
 import "core:log"
 import "core:net"
 import "core:os"
+import "core:slice"
 import "core:sync"
 import "core:testing"
 import "core:thread"
@@ -1290,6 +1291,125 @@ test_remote_declared_child_restart :: proc(t: ^testing.T) {
 
 	_ = actod.send_message(supervisor_pid, actod.Terminate{reason = .NORMAL})
 	time.sleep(200 * time.Millisecond)
+}
+
+@(private = "file")
+NAMED_CHILDREN :: [3]string {
+	"restart-named-declared",
+	"restart-named-first",
+	"restart-named-second",
+}
+
+@(private = "file")
+Named_Child_Probe :: struct {
+	parent:   actod.PID,
+	name:     string,
+	previous: actod.PID,
+	pid:      actod.PID,
+}
+
+@(private = "file")
+named_child_found :: proc(state: rawptr) -> bool {
+	probe := cast(^Named_Child_Probe)state
+	pid, found := actod.get_actor_pid(
+		fmt.tprintf("%s@SupervisionNode", probe.name),
+	)
+	if !found || pid == probe.previous do return false
+	children := actod.get_children(probe.parent)
+	defer delete(children)
+	if !slice.contains(children, pid) do return false
+	probe.pid = pid
+	return true
+}
+
+test_remote_child_keeps_its_name_across_restarts :: proc(t: ^testing.T) {
+	_ = actod.register_spawn_func(
+		"supervision_worker",
+		local_supervision_worker_stub,
+	)
+
+	g_supervision_target_node = "SupervisionNode"
+
+	supervision_node: Node_Role_Process
+	start_ok := start_supervision_server(
+		&supervision_node,
+		test_port(1),
+		test_base_port,
+	)
+	expect(t, start_ok, "Failed to start supervision server")
+	defer stop_node_role(&supervision_node)
+	expect(
+		t,
+		wait_for_node_role_ready(&supervision_node),
+		"Supervision server never reported READY",
+	)
+
+	remote_addr := net.Endpoint {
+		address = net.IP4_Loopback,
+		port    = test_port(1),
+	}
+	_, reg_ok := actod.register_node(
+		"SupervisionNode",
+		remote_addr,
+		.TCP_Custom_Protocol,
+	)
+	expect(t, reg_ok, "Failed to register remote node")
+
+	names := NAMED_CHILDREN
+	declared := actod.make_children(
+		proc(_: string, parent: actod.PID) -> (actod.PID, bool) {
+			names := NAMED_CHILDREN
+			return actod.spawn_remote(
+				"supervision_worker",
+				names[0],
+				g_supervision_target_node,
+				parent,
+			)
+		},
+	)
+	defer delete(declared)
+	supervisor_pid, sup_ok := actod.spawn(
+		"remote-named-supervisor",
+		Supervisor_Test_Data{id = 203},
+		Supervisor_Test_Behaviour,
+		actod.make_actor_config(
+			supervision_strategy = .ONE_FOR_ONE,
+			max_restarts = 10,
+			children = declared,
+		),
+	)
+	if !expect(t, sup_ok, "Failed to spawn supervisor") do return
+
+	for name in names[1:] {
+		_, spawned := actod.spawn_remote(
+			"supervision_worker",
+			name,
+			"SupervisionNode",
+			supervisor_pid,
+		)
+		expectf(t, spawned, "Failed to spawn %s", name)
+	}
+	if !expect(t, wait_for_child_count(supervisor_pid, 3, 3000), "Should have 3 children") do return
+
+	for round in 0 ..< 2 {
+		for name in names {
+			probe := Named_Child_Probe {
+				parent = supervisor_pid,
+				name   = name,
+			}
+			if !expectf(t, poll_until(named_child_found, &probe, 5 * time.Second), "round %d: %s is not a child found by its name", round, name) do return
+
+			crash_cmd := shared.Supervision_Crash_Command {
+				reason = .INTERNAL_ERROR,
+			}
+			err := actod.send_message(probe.pid, crash_cmd)
+			expect(t, err == .OK, "Should send crash to remote child")
+
+			probe.previous = probe.pid
+			if !expectf(t, poll_until(named_child_found, &probe, 5 * time.Second), "round %d: the restarted %s is not found by its first name", round, name) do return
+		}
+	}
+	verify_child_count(t, supervisor_pid, 3)
 }
 
 test_remote_child_of_the_node_restarts :: proc(t: ^testing.T) {

@@ -46,6 +46,7 @@ Add_Child :: struct {
 	spawn_func:           SPAWN,
 	existing_pid:         PID,
 	spawn_func_name_hash: u64, // remote
+	name:                 string,
 }
 
 Set_Parent :: struct {

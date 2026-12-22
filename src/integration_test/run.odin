@@ -951,6 +951,12 @@ ALL_TESTS :: []Test_Entry {
 		is_networked = true,
 	},
 	{
+		name = "test_remote_child_keeps_its_name_across_restarts",
+		test_proc = test_remote_child_keeps_its_name_across_restarts,
+		node_name = "TestNode1",
+		is_networked = true,
+	},
+	{
 		name = "test_remote_child_of_the_node_restarts",
 		test_proc = test_remote_child_of_the_node_restarts,
 		node_name = "TestNode1",

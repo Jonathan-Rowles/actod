@@ -1239,6 +1239,7 @@ spawn_remote_impl :: proc(
 		add_child_msg := Add_Child {
 			existing_pid         = child_pid,
 			spawn_func_name_hash = request.spawn_func_name_hash,
+			name                 = actor_name,
 		}
 		if err := send_message(parent_pid, add_child_msg); err != .OK {
 			log.warnf(

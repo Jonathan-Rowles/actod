@@ -103,7 +103,7 @@ expect_local_only_frames_refused_with_a_warning :: proc(t: ^testing.T) {
 		[]string {
 			"ACTOD_TEST_NODE=local_only_type_sender",
 			fmt.tprintf("NODE_NAME=%s", WIRE_SAFETY_PEER_NODE),
-			fmt.tprintf("NODE_PORT=%d", test_base_port + 1),
+			fmt.tprintf("NODE_PORT=%d", test_port(1)),
 			"AUTH_PASSWORD=test_dist_password",
 			"TARGET_NODE=TestNode1",
 			fmt.tprintf("TARGET_PORT=%d", test_base_port),

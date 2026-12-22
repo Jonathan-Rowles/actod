@@ -1210,6 +1210,15 @@ ALL_TESTS :: []Test_Entry {
 		test_proc = test_node_init_refuses_open_plaintext_bind_by_default,
 		expected_stderr = "set trusted_network = true in make_network_config",
 	},
+	{
+		name = "test_no_two_tests_share_a_port",
+		test_proc = test_no_two_tests_share_a_port,
+	},
+	{
+		name = "test_a_port_outside_the_tests_own_range_is_refused",
+		test_proc = test_a_port_outside_the_tests_own_range_is_refused,
+		expected_stderr = "is outside the test's own",
+	},
 }
 
 test_base_port: int

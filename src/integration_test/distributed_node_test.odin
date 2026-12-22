@@ -198,9 +198,9 @@ test_distributed_network_message_routing :: proc(t: ^testing.T) {
 		[]string {
 			"ACTOD_TEST_NODE=relay_node",
 			"NODE_NAME=RelayNode2",
-			fmt.tprintf("NODE_PORT=%d", test_base_port + 1),
+			fmt.tprintf("NODE_PORT=%d", test_port(1)),
 			"TARGET_NODE=RelayNode3",
-			fmt.tprintf("TARGET_PORT=%d", test_base_port + 2),
+			fmt.tprintf("TARGET_PORT=%d", test_port(2)),
 			"AUTH_PASSWORD=test_dist_password",
 			"ORIGIN_NODE=TestNode1",
 			fmt.tprintf("ORIGIN_PORT=%d", test_base_port),
@@ -216,7 +216,7 @@ test_distributed_network_message_routing :: proc(t: ^testing.T) {
 		[]string {
 			"ACTOD_TEST_NODE=echo_back",
 			"NODE_NAME=RelayNode3",
-			fmt.tprintf("NODE_PORT=%d", test_base_port + 2),
+			fmt.tprintf("NODE_PORT=%d", test_port(2)),
 			"AUTH_PASSWORD=test_dist_password",
 			"ECHO_TO_NODE=TestNode1",
 			fmt.tprintf("ECHO_TO_PORT=%d", test_base_port),
@@ -239,7 +239,7 @@ test_distributed_network_message_routing :: proc(t: ^testing.T) {
 
 	node2_addr := net.Endpoint {
 		address = net.IP4_Loopback,
-		port    = test_base_port + 1,
+		port    = test_port(1),
 	}
 	_, reg2 := actod.register_node(
 		"RelayNode2",
@@ -349,7 +349,7 @@ test_distributed_concurrent_network_messages :: proc(t: ^testing.T) {
 test_lifecycle_broadcast :: proc(t: ^testing.T) {
 	_, _ = actod.register_node(
 		"BroadcastNode",
-		net.Endpoint{address = net.IP4_Loopback, port = test_base_port + 1},
+		net.Endpoint{address = net.IP4_Loopback, port = test_port(1)},
 		.TCP_Custom_Protocol,
 	)
 	remote_desc := os.Process_Desc {
@@ -359,7 +359,7 @@ test_lifecycle_broadcast :: proc(t: ^testing.T) {
 			[]string {
 				"ACTOD_TEST_NODE=lifecycle_broadcast",
 				"NODE_NAME=BroadcastNode",
-				fmt.tprintf("NODE_PORT=%d", test_base_port + 1),
+				fmt.tprintf("NODE_PORT=%d", test_port(1)),
 				"AUTH_PASSWORD=test_dist_password",
 				"TARGET_NODE=TestNode1",
 				fmt.tprintf("TARGET_PORT=%d", test_base_port),
@@ -401,7 +401,7 @@ test_lifecycle_broadcast :: proc(t: ^testing.T) {
 test_registry_exchange :: proc(t: ^testing.T) {
 	_, _ = actod.register_node(
 		"RegistryNode",
-		net.Endpoint{address = net.IP4_Loopback, port = test_base_port + 1},
+		net.Endpoint{address = net.IP4_Loopback, port = test_port(1)},
 		.TCP_Custom_Protocol,
 	)
 	remote_desc := os.Process_Desc {
@@ -411,7 +411,7 @@ test_registry_exchange :: proc(t: ^testing.T) {
 			[]string {
 				"ACTOD_TEST_NODE=registry_exchange",
 				"NODE_NAME=RegistryNode",
-				fmt.tprintf("NODE_PORT=%d", test_base_port + 1),
+				fmt.tprintf("NODE_PORT=%d", test_port(1)),
 				"AUTH_PASSWORD=test_dist_password",
 				"TARGET_NODE=TestNode1",
 				fmt.tprintf("TARGET_PORT=%d", test_base_port),
@@ -664,7 +664,7 @@ test_connection_reconnection :: proc(t: ^testing.T) {
 	)
 	expect(t, ok, "Failed to spawn test actor")
 
-	reconnect_port := test_base_port + 1
+	reconnect_port := test_port(1)
 	reconnect_base := test_base_port
 
 	start_remote :: proc(
@@ -949,7 +949,7 @@ test_remote_one_for_one_restart :: proc(t: ^testing.T) {
 	supervision_node: Node_Role_Process
 	start_ok := start_supervision_server(
 		&supervision_node,
-		test_base_port + 1,
+		test_port(1),
 		test_base_port,
 	)
 	expect(t, start_ok, "Failed to start supervision server")
@@ -962,7 +962,7 @@ test_remote_one_for_one_restart :: proc(t: ^testing.T) {
 
 	remote_addr := net.Endpoint {
 		address = net.IP4_Loopback,
-		port    = test_base_port + 1,
+		port    = test_port(1),
 	}
 	_, reg_ok := actod.register_node(
 		"SupervisionNode",
@@ -1041,7 +1041,7 @@ test_remote_rest_for_one_restart :: proc(t: ^testing.T) {
 	supervision_node: Node_Role_Process
 	start_ok := start_supervision_server(
 		&supervision_node,
-		test_base_port + 1,
+		test_port(1),
 		test_base_port,
 	)
 	expect(t, start_ok, "Failed to start supervision server")
@@ -1054,7 +1054,7 @@ test_remote_rest_for_one_restart :: proc(t: ^testing.T) {
 
 	remote_addr := net.Endpoint {
 		address = net.IP4_Loopback,
-		port    = test_base_port + 1,
+		port    = test_port(1),
 	}
 	_, reg_ok := actod.register_node(
 		"SupervisionNode",
@@ -1184,7 +1184,7 @@ test_remote_declared_child_restart :: proc(t: ^testing.T) {
 	supervision_node: Node_Role_Process
 	start_ok := start_supervision_server(
 		&supervision_node,
-		test_base_port + 1,
+		test_port(1),
 		test_base_port,
 	)
 	expect(t, start_ok, "Failed to start supervision server")
@@ -1197,7 +1197,7 @@ test_remote_declared_child_restart :: proc(t: ^testing.T) {
 
 	remote_addr := net.Endpoint {
 		address = net.IP4_Loopback,
-		port    = test_base_port + 1,
+		port    = test_port(1),
 	}
 	_, reg_ok := actod.register_node(
 		"SupervisionNode",
@@ -1301,7 +1301,7 @@ test_remote_child_of_the_node_restarts :: proc(t: ^testing.T) {
 	supervision_node: Node_Role_Process
 	start_ok := start_supervision_server(
 		&supervision_node,
-		test_base_port + 1,
+		test_port(1),
 		test_base_port,
 	)
 	expect(t, start_ok, "Failed to start supervision server")
@@ -1314,7 +1314,7 @@ test_remote_child_of_the_node_restarts :: proc(t: ^testing.T) {
 
 	remote_addr := net.Endpoint {
 		address = net.IP4_Loopback,
-		port    = test_base_port + 1,
+		port    = test_port(1),
 	}
 	_, reg_ok := actod.register_node(
 		"SupervisionNode",
@@ -1415,7 +1415,7 @@ test_remote_spawn_invalid_func_name :: proc(t: ^testing.T) {
 	supervision_node: Node_Role_Process
 	start_ok := start_supervision_server(
 		&supervision_node,
-		test_base_port + 1,
+		test_port(1),
 		test_base_port,
 	)
 	expect(t, start_ok, "Failed to start supervision server")
@@ -1428,7 +1428,7 @@ test_remote_spawn_invalid_func_name :: proc(t: ^testing.T) {
 
 	remote_addr := net.Endpoint {
 		address = net.IP4_Loopback,
-		port    = test_base_port + 1,
+		port    = test_port(1),
 	}
 	_, reg_ok := actod.register_node(
 		"SupervisionNode",
@@ -1449,7 +1449,7 @@ test_remote_spawn_invalid_func_name :: proc(t: ^testing.T) {
 test_remote_spawn_timeout :: proc(t: ^testing.T) {
 	dead_addr := net.Endpoint {
 		address = net.IP4_Loopback,
-		port    = test_base_port + 1,
+		port    = test_port(1),
 	}
 	_, reg_ok := actod.register_node(
 		"DeadNode",
@@ -1469,7 +1469,7 @@ test_remote_spawn_timeout :: proc(t: ^testing.T) {
 }
 
 test_mesh_discovery :: proc(t: ^testing.T) {
-	node_b_port := test_base_port + 1
+	node_b_port := test_port(1)
 	node_b: Node_Role_Process
 	node_b_ok := start_node_role(
 		&node_b,
@@ -1488,7 +1488,7 @@ test_mesh_discovery :: proc(t: ^testing.T) {
 	}
 	defer stop_node_role(&node_b)
 
-	node_c_port := test_base_port + 2
+	node_c_port := test_port(2)
 	node_c: Node_Role_Process
 	node_c_ok := start_node_role(
 		&node_c,
@@ -2217,7 +2217,7 @@ test_remote_spawn_parent_link :: proc(t: ^testing.T) {
 	supervision_node: Node_Role_Process
 	if !start_supervision_server(
 		&supervision_node,
-		test_base_port + 1,
+		test_port(1),
 		test_base_port,
 	) {
 		expect(t, false, "Failed to start the supervision server")
@@ -2232,7 +2232,7 @@ test_remote_spawn_parent_link :: proc(t: ^testing.T) {
 
 	remote_addr := net.Endpoint {
 		address = net.IP4_Loopback,
-		port    = test_base_port + 1,
+		port    = test_port(1),
 	}
 	_, reg_ok := actod.register_node(
 		"SupervisionNode",

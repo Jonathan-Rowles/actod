@@ -19,7 +19,22 @@ suite_port_block: int
 current_test_index: int
 
 test_port_range :: proc() -> int {
-	return claimed_port_block() + (current_test_index + 1) * TEST_PORT_WIDTH
+	return first_port_of_test(current_test_index)
+}
+
+first_port_of_test :: proc(index: int) -> int {
+	return claimed_port_block() + (index + 1) * TEST_PORT_WIDTH
+}
+
+test_port :: proc(offset: int, loc := #caller_location) -> int {
+	fmt.assertf(
+		offset >= 0 && offset < TEST_PORT_WIDTH,
+		"test port %d is outside the test's own %d ports",
+		offset,
+		TEST_PORT_WIDTH,
+		loc = loc,
+	)
+	return test_base_port + offset
 }
 
 claimed_port_block :: proc() -> int {

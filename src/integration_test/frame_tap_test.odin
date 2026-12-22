@@ -76,7 +76,7 @@ test_frame_tap_duplicate_actor_stopped :: proc(t: ^testing.T) {
 	supervision_node: Node_Role_Process
 	if !start_supervision_server(
 		&supervision_node,
-		test_base_port + 1,
+		test_port(1),
 		test_base_port,
 	) {
 		expect(t, false, "Failed to start the supervision server")
@@ -88,7 +88,7 @@ test_frame_tap_duplicate_actor_stopped :: proc(t: ^testing.T) {
 		wait_for_node_role_ready(&supervision_node),
 		"Supervision server never reported READY",
 	)
-	remote_addr := loopback_endpoint(test_base_port + 1)
+	remote_addr := loopback_endpoint(test_port(1))
 	_, reg_ok := actod.register_node(
 		"SupervisionNode",
 		remote_addr,
@@ -230,7 +230,7 @@ test_frame_tap_drops_outbound_user_message :: proc(t: ^testing.T) {
 		[]string {
 			"ACTOD_TEST_NODE=echo_back",
 			"NODE_NAME=TapEchoNode",
-			fmt.tprintf("NODE_PORT=%d", test_base_port + 1),
+			fmt.tprintf("NODE_PORT=%d", test_port(1)),
 			"ECHO_TO_NODE=TestNode1",
 			fmt.tprintf("ECHO_TO_PORT=%d", test_base_port),
 			"ECHO_TO_ACTOR=tap_echo_watcher",
@@ -250,7 +250,7 @@ test_frame_tap_drops_outbound_user_message :: proc(t: ^testing.T) {
 
 	echo_addr := net.Endpoint {
 		address = net.IP4_Loopback,
-		port    = test_base_port + 1,
+		port    = test_port(1),
 	}
 	_, reg_ok := actod.register_node(
 		"TapEchoNode",

@@ -165,7 +165,7 @@ main :: proc() {
 	} else {
 		fmt.println("RSS/VMA stats:      unavailable on this platform")
 	}
-	print_arena_usage(n)
+	print_arena_usage(pids[:])
 	print_coro_usage(n)
 	if MEM_STATS_AVAILABLE do print_vma_breakdown(6)
 
@@ -289,25 +289,29 @@ print_coro_usage :: proc(actors: int) {
 	)
 }
 
-print_arena_usage :: proc(actors: int) {
+arena_usage :: proc(pids: []actod.PID) -> (total: uint, sampled: int) {
+	for pid in pids {
+		actor, ok := actod.get_actor_from_pointer(
+			actod.get(&actod.NODE.actor_registry, pid),
+		)
+		if !ok || actor.arena_slot == 0 do continue
+
+		total += vmem.arena_total_used(&actor.arena.primary)
+		sampled += 1
+	}
+	return
+}
+
+print_arena_usage :: proc(pids: []actod.PID) {
 	slab := &actod.NODE.actor_slab
-	if !slab.enabled || actors <= 0 do return
+	if !slab.enabled || len(pids) == 0 do return
 	fmt.printf(
 		"  arena slot size:  %d B reserved per actor (%d slots in use)\n",
 		slab.slot_size,
 		actod.slot_slab_in_use(slab),
 	)
 
-	total: uint
-	sampled := 0
-	for i in 0 ..< min(actors, int(slab.slot_count)) {
-		block := cast(^vmem.Memory_Block)raw_data(
-			actod.slot_slab_slot(slab, u32(i)),
-		)
-		if block.used == 0 || block.used > slab.slot_size do continue
-		total += block.used
-		sampled += 1
-	}
+	total, sampled := arena_usage(pids)
 	if sampled > 0 {
 		avg := total / uint(sampled)
 		fmt.printf(

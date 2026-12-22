@@ -84,6 +84,12 @@ ALL_TESTS :: []Test_Entry {
 		worker_count = 2,
 	},
 	{
+		name = "test_sim_observer_broadcast_leaves_a_quarter_of_its_stack_spare",
+		test_proc = test_sim_observer_broadcast_leaves_a_quarter_of_its_stack_spare,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
 		name = "test_sim_pump_basic",
 		test_proc = test_sim_pump_basic,
 		sim_mode = true,

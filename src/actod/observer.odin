@@ -250,7 +250,16 @@ fill_snapshot_entry :: proc(entry: ^Actor_Stats_Entry, stats: Actor_Stats) {
 broadcast_stats_snapshot :: proc(data: ^Observer_Data) {
 	if get_subscriber_count(OBSERVER_TYPE) == 0 do return
 
-	snapshot: Stats_Snapshot
+	snapshot, alloc_err := new(Stats_Snapshot, actor_system_allocator)
+	if alloc_err != nil {
+		log.errorf(
+			"observer snapshot not broadcast: could not allocate %d B: %v",
+			size_of(Stats_Snapshot),
+			alloc_err,
+		)
+		return
+	}
+	defer free(snapshot, actor_system_allocator)
 
 	for pid, stats in data.active_stats {
 		if snapshot.actor_count >= MAX_SNAPSHOT_ACTORS {
@@ -299,7 +308,7 @@ broadcast_stats_snapshot :: proc(data: ^Observer_Data) {
 		snapshot.actor_count += 1
 	}
 
-	broadcast(snapshot)
+	broadcast(snapshot^)
 }
 
 @(private)

@@ -246,7 +246,18 @@ sim_fire_due_timers :: proc() -> int {
 @(private)
 timer_actor_init :: proc(data: ^Timer_Actor_Data) {
 	sync.atomic_store(&data.should_stop, 0)
-	pq.init(&NODE.timer_registry.heap, timer_heap_less, timer_heap_swap)
+	pq.init(
+		&NODE.timer_registry.heap,
+		timer_heap_less,
+		timer_heap_swap,
+		allocator = get_system_allocator(),
+	)
+	if NODE.timer_registry.index_map == nil {
+		NODE.timer_registry.index_map = make(
+			map[Timer_Key]int,
+			get_system_allocator(),
+		)
+	}
 
 	if NODE.config.sim_mode do return
 

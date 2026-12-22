@@ -137,6 +137,29 @@ test_sim_virtual_timer :: proc(t: ^testing.T) {
 	expect_value(t, g_sim_ticks, 3)
 }
 
+test_sim_timer_registry_keeps_no_memory_in_an_actor_slot :: proc(
+	t: ^testing.T,
+) {
+	_, ok := actod.spawn("sim_timer", Sim_Timer_Data{}, Sim_Timer_Behaviour)
+	expect(t, ok, "timer owner spawn failed")
+	_ = actod.sim_run_until_idle()
+
+	registry := &actod.NODE.timer_registry
+	index := transmute(runtime.Raw_Map)registry.index_map
+	slots := actod.NODE.actor_slab.memory
+	expect_value(t, len(registry.heap.queue), 1)
+	expect(
+		t,
+		!address_inside(uintptr(raw_data(registry.heap.queue)), slots),
+		"the timer heap is in an actor's slot, freed before the sim stops reading it",
+	)
+	expect(
+		t,
+		!address_inside(runtime.map_data(index), slots),
+		"the timer index is in an actor's slot, freed before the sim stops reading it",
+	)
+}
+
 @(private = "file")
 g_sim_clock_ticks: [dynamic]time.Time
 

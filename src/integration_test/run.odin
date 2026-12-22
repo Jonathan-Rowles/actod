@@ -102,6 +102,12 @@ ALL_TESTS :: []Test_Entry {
 		worker_count = 2,
 	},
 	{
+		name = "test_sim_timer_registry_keeps_no_memory_in_an_actor_slot",
+		test_proc = test_sim_timer_registry_keeps_no_memory_in_an_actor_slot,
+		sim_mode = true,
+		worker_count = 2,
+	},
+	{
 		name = "test_sim_node_clock_steps_to_each_due_timer",
 		test_proc = test_sim_node_clock_steps_to_each_due_timer,
 		sim_mode = true,

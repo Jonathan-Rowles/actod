@@ -18,10 +18,6 @@ suite_port_block: int
 @(private)
 current_test_index: int
 
-test_port_range :: proc() -> int {
-	return first_port_of_test(current_test_index)
-}
-
 first_port_of_test :: proc(index: int) -> int {
 	return claimed_port_block() + (index + 1) * TEST_PORT_WIDTH
 }

@@ -1275,7 +1275,7 @@ run_test_entry :: proc(entry: Test_Entry, index: int) -> bool {
 	node_name := entry.node_name if entry.node_name != "" else entry.name
 
 	if entry.is_networked {
-		test_base_port = test_port_range()
+		test_base_port = first_port_of_test(current_test_index)
 		port = test_base_port
 		shared.check_port_available(port)
 	}

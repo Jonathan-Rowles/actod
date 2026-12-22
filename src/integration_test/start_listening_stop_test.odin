@@ -34,7 +34,7 @@ test_a_listener_stopped_right_after_start_listening_ends :: proc(
 	t: ^testing.T,
 ) {
 	actod.shutdown_node()
-	port := test_port_range()
+	port := first_port_of_test(current_test_index)
 	for round in 0 ..< START_LISTENING_STOP_ROUNDS {
 		restart_node_without_a_port()
 		if !expectf(

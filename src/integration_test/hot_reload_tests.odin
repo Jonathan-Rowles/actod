@@ -346,6 +346,24 @@ test_file_watcher_detection :: proc(t: ^testing.T) {
 	}
 }
 
+HR_DRAIN_QUESTION :: "drain"
+
+@(private = "file")
+hr_loaded_handle_message: proc(data: rawptr, from: actod.PID, content: any)
+
+@(private = "file")
+hr_drain_answered: sync.Sema
+
+@(private = "file")
+hr_answer_drain :: proc(data: rawptr, from: actod.PID, content: any) {
+	if word, is_word := content.(string);
+	   is_word && word == HR_DRAIN_QUESTION {
+		sync.sema_post(&hr_drain_answered)
+		return
+	}
+	hr_loaded_handle_message(data, from, content)
+}
+
 test_hot_reload_under_load :: proc(t: ^testing.T) {
 	pid, spawned := actod.spawn(
 		"hr-load-test",
@@ -428,6 +446,11 @@ test_hot_reload_under_load :: proc(t: ^testing.T) {
 		expect(t, false, "Failed to load module")
 		return
 	}
+	for &symbol in mod.symbols {
+		if symbol.name != "handle_message" do continue
+		hr_loaded_handle_message = auto_cast symbol.ptr
+		symbol.ptr = rawptr(hr_answer_drain)
+	}
 	hot_reload_dev.hot_module_table[100] = mod
 
 	hot_reload_dev.send_reload_behaviour(pid, 100)
@@ -436,6 +459,20 @@ test_hot_reload_under_load :: proc(t: ^testing.T) {
 	sync.atomic_store_explicit(&done, true, .Release)
 	thread.join(sender)
 	thread.destroy(sender)
+
+	asked := actod.send_message(pid, HR_DRAIN_QUESTION)
+	if !expect(t, asked == .OK, "Failed to send the drain question") do return
+	answered := sync.sema_wait_with_timeout(
+		&hr_drain_answered,
+		scaled_timeout(5 * time.Second),
+	)
+	if !expect(
+		t,
+		answered,
+		"Timed out waiting for the actor to answer the drain question",
+	) {
+		return
+	}
 
 	count_before, ok := hr_read_count(pid)
 	expect(t, ok, "should read count")

@@ -2416,6 +2416,7 @@ test_ring_takes_no_bytes_after_its_in_flight_recv_is_cancelled :: proc(
 	if !connected do return
 	defer net.close(client)
 	defer net.close(peer)
+	if !associate_ring_socket(t, ring) do return
 
 	submit_nbio_recv(ring)
 	if !testing.expect(t, ring.pending_recv != nil, "a recv should be in flight") do return
@@ -2436,6 +2437,7 @@ test_ring_posts_no_recv_after_its_recv_is_cancelled :: proc(t: ^testing.T) {
 	if !connected do return
 	defer net.close(client)
 	defer net.close(peer)
+	if !associate_ring_socket(t, ring) do return
 
 	submit_nbio_recv(ring)
 	ring_cancel_recv(ring)
@@ -2478,19 +2480,13 @@ connect_ring_socket :: proc(
 		net.close(client)
 		return
 	}
-	associate_err := nbio.associate_socket(client)
-	if !testing.expectf(
-		t,
-		associate_err == nil,
-		"Associate failed: %v",
-		associate_err,
-	) {
-		net.close(client)
-		net.close(peer)
-		return
-	}
 	ring.tcp_socket = client
 	return client, peer, true
+}
+
+associate_ring_socket :: proc(t: ^testing.T, ring: ^Connection_Ring) -> bool {
+	err := nbio.associate_socket(ring.tcp_socket)
+	return testing.expectf(t, err == nil, "Associate failed: %v", err)
 }
 
 expect_ring_takes_no_bytes :: proc(
@@ -2551,6 +2547,7 @@ test_parked_ring_takes_no_bytes_with_a_recv_in_flight :: proc(t: ^testing.T) {
 	if !connected do return
 	defer net.close(client)
 	defer net.close(peer)
+	if !associate_ring_socket(t, ring) do return
 
 	ring.io_owner = 1
 	ring.park_half_closed = true
@@ -2601,6 +2598,7 @@ test_exiting_io_loop_hands_off_rings_with_recvs_in_flight :: proc(
 	if !owned_connected do return
 	defer net.close(owned_client)
 	defer net.close(owned_peer)
+	if !associate_ring_socket(t, owned) do return
 
 	owned.state = .Ready
 	sync.atomic_store(&owned.io_owner, u64(conn_pid))

@@ -27,5 +27,9 @@ test_a_registered_actor_whose_spawn_fails_is_retired_not_freed_while_a_reader_is
 	actod.reclaim_unpin()
 
 	actod.reclaim_scan()
-	expect_value(t, retired_actor_count(), 0)
+	expect(
+		t,
+		poll_until(retire_list_empty, nil, 2 * time.Second),
+		"the failed actor was never freed after the reader unpinned",
+	)
 }

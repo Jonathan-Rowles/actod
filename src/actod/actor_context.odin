@@ -36,10 +36,19 @@ config_origin :: proc(loc: runtime.Source_Code_Location) -> string {
 	return fmt.tprintf(" (config built at %s:%d)", loc.file_path, loc.line)
 }
 
+when ODIN_TEST {
+	actor_origin_looked_up_hook: proc(pid: PID)
+}
+
 @(private)
 actor_origin :: proc(pid: PID) -> string {
+	reclaim_pin()
+	defer reclaim_unpin()
+
 	actor_ptr, active := get(&NODE.actor_registry, pid)
 	if !active || actor_ptr == nil do return fmt.tprintf("PID %v (no longer registered)", pid)
+
+	when ODIN_TEST {if actor_origin_looked_up_hook != nil do actor_origin_looked_up_hook(pid)}
 
 	actor := cast(^Actor)actor_ptr
 	name := load_published_name(actor)

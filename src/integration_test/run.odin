@@ -1054,6 +1054,10 @@ ALL_TESTS :: []Test_Entry {
 		test_proc = test_payload_send_holds_reclaim_pin_across_target_reuse,
 	},
 	{
+		name = "test_actor_origin_holds_reclaim_pin_across_target_reuse",
+		test_proc = test_actor_origin_holds_reclaim_pin_across_target_reuse,
+	},
+	{
 		name = "test_get_actor_name_never_reads_a_torn_rename",
 		test_proc = test_get_actor_name_never_reads_a_torn_rename,
 	},

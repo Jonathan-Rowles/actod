@@ -355,12 +355,16 @@ hr_loaded_handle_message: proc(data: rawptr, from: actod.PID, content: any)
 hr_drain_answered: sync.Sema
 
 @(private = "file")
+hr_v2_handled: i32
+
+@(private = "file")
 hr_answer_drain :: proc(data: rawptr, from: actod.PID, content: any) {
 	if word, is_word := content.(string);
 	   is_word && word == HR_DRAIN_QUESTION {
 		sync.sema_post(&hr_drain_answered)
 		return
 	}
+	hr_v2_handled += 1
 	hr_loaded_handle_message(data, from, content)
 }
 
@@ -477,6 +481,7 @@ test_hot_reload_under_load :: proc(t: ^testing.T) {
 	count_before, ok := hr_read_count(pid)
 	expect(t, ok, "should read count")
 	expect(t, count_before > 0, "should have processed messages")
+	expect_value(t, count_before - 9 * hr_v2_handled, msg_count)
 
 	_ = actod.send_message(pid, "tick")
 	expect(

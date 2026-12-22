@@ -39,11 +39,18 @@ snapshots_reached :: proc(state: rawptr) -> bool {
 	return sync.atomic_load(&g_stats_snapshots) >= (cast(^int)state)^
 }
 
-victim_listed_after_trigger :: proc(_: rawptr) -> bool {
-	seen := sync.atomic_load(&g_stats_snapshots)
+snapshot_after_trigger :: proc(t: ^testing.T) -> bool {
+	target := sync.atomic_load(&g_stats_snapshots) + 1
 	_ = act.trigger_stats_collection()
-	target := seen + 1
-	if !poll_until(snapshots_reached, &target, time.Second) do return false
+	return expect(
+		t,
+		poll_until(snapshots_reached, &target, 5 * time.Second),
+		"no snapshot followed the trigger",
+	)
+}
+
+victim_listed_after_trigger :: proc(state: rawptr) -> bool {
+	if !snapshot_after_trigger(cast(^testing.T)state) do return false
 	return sync.atomic_load(&g_stats_victim_listed)
 }
 
@@ -67,20 +74,13 @@ test_clear_terminated_stats_drops_the_terminated_actor_from_the_next_snapshot ::
 	if !expect(t, spawned, "spawn stats_victim") do return
 	expect(t, act.terminate_actor(victim), "stats_victim did not stop")
 
-	expect(
-		t,
-		poll_until(victim_listed_after_trigger, nil, 5 * time.Second),
-		"a terminated actor never appeared in a snapshot",
-	)
+	listed := poll_until(victim_listed_after_trigger, t, 5 * time.Second)
+	if !expect(t, listed, "a terminated actor never appeared in a snapshot") {
+		return
+	}
 
 	expect_value(t, act.clear_terminated_stats(), act.Send_Error.OK)
-	_ = act.trigger_stats_collection()
-	target := sync.atomic_load(&g_stats_snapshots) + 1
-	expect(
-		t,
-		poll_until(snapshots_reached, &target, 5 * time.Second),
-		"no snapshot followed the clear",
-	)
+	if !snapshot_after_trigger(t) do return
 	expect(
 		t,
 		!sync.atomic_load(&g_stats_victim_listed),

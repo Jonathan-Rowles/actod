@@ -11,20 +11,24 @@ PAYLOAD_PIN_REPLACEMENT_SPAWNS :: 8
 PAYLOAD_PIN_RECLAIM_ROUNDS :: 20
 PAYLOAD_PIN_PARK_BUDGET :: 10 * time.Second
 
-Held_Payload_Sender :: struct {
+Parked_Sender :: struct {
 	to:             actod.PID,
-	system:         bool,
-	payload:        u64,
-	result:         actod.Send_Error,
 	looked_up:      sync.Sema,
 	release:        sync.Sema,
 	park_timed_out: bool,
 }
 
-held_payload_sender: ^Held_Payload_Sender
+parked_sender: ^Parked_Sender
 
-hold_payload_sender_after_lookup :: proc(to_pid: actod.PID) {
-	sender := held_payload_sender
+Held_Payload_Sender :: struct {
+	using parked: Parked_Sender,
+	system:       bool,
+	payload:      u64,
+	result:       actod.Send_Error,
+}
+
+park_sender_after_lookup :: proc(to_pid: actod.PID) {
+	sender := parked_sender
 	if sender == nil || to_pid != sender.to do return
 	sync.sema_post(&sender.looked_up)
 	if !sync.sema_wait_with_timeout(
@@ -77,9 +81,9 @@ churn_replacement_actors :: proc(t: ^testing.T, round: int) {
 	}
 }
 
-release_held_payload_sender :: proc(
+release_parked_sender :: proc(
 	t: ^testing.T,
-	sender: ^Held_Payload_Sender,
+	sender: ^Parked_Sender,
 	sender_thread: ^^thread.Thread,
 ) {
 	sync.sema_post(&sender.release)
@@ -109,11 +113,11 @@ hold_payload_send_across_target_reuse :: proc(t: ^testing.T, system: bool) {
 	sender.to = pid
 	sender.system = system
 	sender.payload = 0xC0FFEE
-	held_payload_sender = sender
-	actod.payload_send_looked_up_hook = hold_payload_sender_after_lookup
+	parked_sender = sender
+	actod.payload_send_looked_up_hook = park_sender_after_lookup
 	defer {
 		actod.payload_send_looked_up_hook = nil
-		held_payload_sender = nil
+		parked_sender = nil
 	}
 
 	running := proc(state: rawptr) -> bool {
@@ -126,7 +130,7 @@ hold_payload_send_across_target_reuse :: proc(t: ^testing.T, system: bool) {
 		sender,
 		held_payload_sender_proc,
 	)
-	defer if sender_thread != nil do release_held_payload_sender(t, sender, &sender_thread)
+	defer if sender_thread != nil do release_parked_sender(t, sender, &sender_thread)
 	if !expect(
 		t,
 		sync.sema_wait_with_timeout(
@@ -172,7 +176,7 @@ hold_payload_send_across_target_reuse :: proc(t: ^testing.T, system: bool) {
 	held := cast(^actod.Actor)actor_ptr
 	expect_value(t, held.pid, pid)
 
-	release_held_payload_sender(t, sender, &sender_thread)
+	release_parked_sender(t, sender, &sender_thread)
 
 	expectf(
 		t,

@@ -49,6 +49,8 @@ A node started with `blocking_child` cannot call `await_signal`, so `node_init` 
 
 Children declared in the node config are spawned under a root supervisor that carries the node's `actor_config`, so a crashed node child restarts under its own `restart_policy`, and one that exhausts `max_restarts` shuts the node down. Inside such a child `get_parent_pid` returns the root supervisor, not the node, and a `send_parent` lands there (logged at debug and dropped).
 
+The node also shuts down if its timer actor stops while it is running.
+
 ## API
 
 ```odin

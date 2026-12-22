@@ -672,6 +672,16 @@ ALL_TESTS :: []Test_Entry {
 		test_proc = test_blocking_child_sigterm_leaves_node_healthy,
 	},
 	{
+		name = "test_timer_actor_panic_fails_node",
+		test_proc = test_timer_actor_panic_fails_node,
+		expects_error_logs = true,
+	},
+	{
+		name = "test_timer_actor_terminate_fails_node",
+		test_proc = test_timer_actor_terminate_fails_node,
+		expects_error_logs = true,
+	},
+	{
 		name = "test_dedicated_thread_stopped_in_init_is_joined",
 		test_proc = test_dedicated_thread_stopped_in_init_is_joined,
 	},

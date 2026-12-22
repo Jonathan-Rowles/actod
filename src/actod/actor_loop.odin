@@ -818,6 +818,7 @@ reap_stop_signals_at_node :: proc(
 
 		if stop_signal_ready(child) {
 			if root_supervisor_died(child) do escalate_node_failure("the root supervisor died")
+			if timer_actor_died(child) do escalate_node_failure("the timer actor died")
 			if node_owns_this_thread && child.parent == node.pid do remove_child_from_supervisor(node, child.stop_signal.pid)
 			cleanup_terminated_actor(child.stop_signal.pid, rawptr(child))
 		} else {
@@ -832,6 +833,12 @@ reap_stop_signals_at_node :: proc(
 root_supervisor_died :: proc(child: ^Actor) -> bool {
 	if child.stop_signal.pid != NODE.root_supervisor_pid do return false
 	if child.stop_signal.reason == .SHUTDOWN do return false
+	return !sync.atomic_load(&NODE.shutting_down)
+}
+
+@(private)
+timer_actor_died :: proc(child: ^Actor) -> bool {
+	if child.stop_signal.pid != NODE.timer_pid do return false
 	return !sync.atomic_load(&NODE.shutting_down)
 }
 

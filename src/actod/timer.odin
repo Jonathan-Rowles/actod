@@ -99,12 +99,9 @@ init_timer_messages :: proc "contextless" () {
 }
 
 reset_timer_registry :: proc() {
-	sync.mutex_lock(&NODE.timer_registry.lock)
-	defer sync.mutex_unlock(&NODE.timer_registry.lock)
 	pq.destroy(&NODE.timer_registry.heap)
-	NODE.timer_registry.heap = {}
 	delete(NODE.timer_registry.index_map)
-	NODE.timer_registry.index_map = {}
+	NODE.timer_registry = {}
 }
 
 @(private)
@@ -422,10 +419,7 @@ start_timer_actor :: proc(parent_pid: PID = 0) -> (PID, bool) {
 			init = timer_actor_init,
 			terminate = timer_actor_terminate,
 		},
-		make_actor_config(
-			restart_policy = .PERMANENT,
-			supervision_strategy = .ONE_FOR_ONE,
-		),
+		make_actor_config(supervision_strategy = .ONE_FOR_ONE),
 		parent_pid = parent_pid,
 	)
 	if ok {

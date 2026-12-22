@@ -550,6 +550,63 @@ test_blocking_child_sigterm_leaves_node_healthy :: proc(t: ^testing.T) {
 	expect(t, !actod.node_failed(), "SIGTERM must not leave the node failed")
 }
 
+node_awaiting_signal :: proc() -> bool {
+	return sync.atomic_load(&actod.NODE.awaiting_signal)
+}
+
+node_shutting_down :: proc() -> bool {
+	return sync.atomic_load(&actod.NODE.shutting_down)
+}
+
+terminate_timer_once_awaiting :: proc(reason: actod.Termination_Reason) {
+	if !wait_for_condition(node_awaiting_signal, INTEGRATION_TEST_TIMEOUT_MS) do return
+	_ = actod.terminate_actor(actod.NODE.timer_pid, reason)
+	if !wait_for_condition(node_shutting_down, INTEGRATION_TEST_TIMEOUT_MS) do actod.request_shutdown()
+}
+
+expect_timer_death_fails_node :: proc(
+	t: ^testing.T,
+	reason: actod.Termination_Reason,
+) {
+	reset_test_state()
+	restart_node_with("timer-death", nil, 3)
+	wait_for_node()
+
+	killer := thread.create_and_start_with_poly_data(
+		reason,
+		terminate_timer_once_awaiting,
+	)
+	actod.await_signal()
+	thread.join(killer)
+	thread.destroy(killer)
+
+	expect(t, !actod.NODE.started, "the node must have shut down")
+	expectf(
+		t,
+		actod.node_failed(),
+		"a timer actor that ends with %v on a running node must leave the node failed",
+		reason,
+	)
+}
+
+test_timer_actor_panic_fails_node :: proc(t: ^testing.T) {
+	expect_timer_death_fails_node(t, .ABNORMAL)
+
+	sync.mutex_lock(&actod.NODE.timer_registry.lock)
+	actod.reset_timer_registry()
+	released := sync.mutex_try_lock(&actod.NODE.timer_registry.lock)
+	expect(
+		t,
+		released,
+		"a timer lock its dead actor held must be free after the reset",
+	)
+	if released do sync.mutex_unlock(&actod.NODE.timer_registry.lock)
+}
+
+test_timer_actor_terminate_fails_node :: proc(t: ^testing.T) {
+	expect_timer_death_fails_node(t, .SHUTDOWN)
+}
+
 NODE_TABLE_CHURN :: 16
 
 @(private = "file")
